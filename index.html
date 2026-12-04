@@ -1549,10 +1549,16 @@ function suAnio(){
   var semanas = [], ws0 = weekStart("2026-11-02");
   for (var w = ws0; addDays(w, 6) < TODAY && w.slice(0, 4) === y; w = addDays(w, 7)) { var fw = foodWeekCalc(w); if (fw.total) semanas.push(fw); }
   var dentro = semanas.filter(function(x){ return x.total <= x.pres; }).length;
-  if (o.comida) {
+  if (semanas.length) {
+    var tS = sum(semanas, function(x){ return x.total; }), pS = tS / semanas.length;
+    var suP = sum(semanas, function(x){ return x.su; }) / semanas.length, feP = sum(semanas, function(x){ return x.fe; }) / semanas.length;
+    h += '<section class="wr wr2"><p class="wr-k">La mesa</p><b class="wr-big num">' + fmt(pS) + '</b><p class="wr-l">por semana en supermercado y feria, en ' + semanas.length + (semanas.length === 1 ? " semana anotada" : " semanas anotadas") + " en la app (referencia " + fmt(semanas[0].pres) + ").</p>" +
+      '<div class="wr-g"><div><b class="num">' + dentro + " de " + semanas.length + '</b><span>semanas dentro de la referencia</span></div><div><b class="num">' + fmt(feP) + "</b><span>feria por semana (ref. " + fmt(S.config.food.feria) + ")</span></div></div>" +
+      '<p class="wr-l">Supermercado: ' + fmt(suP) + " por semana (ref. " + fmt(S.config.food.super) + ").</p>" +
+      '<p class="wr-n">Antes de noviembre de 2026 la comida no se anotaba completa, así que no se compara con otros años.</p></section>';
+  } else if (mesesConDato(o, "comida").length >= 6) {
     h += '<section class="wr wr2"><p class="wr-k">La mesa</p><b class="wr-big num">' + fmt(o.comida) + '</b><p class="wr-l">en supermercado y feria: ' + fmt(promMes(o, "comida")) + " al mes.</p>" +
-      '<div class="wr-g">' + (mm ? '<div><b>' + cap(monthName(mm.m)) + '</b><span>el mes con más gasto (' + fmt(mm.comida) + ")</span></div>" : "") + (semanas.length ? '<div><b class="num">' + dentro + " de " + semanas.length + "</b><span>semanas dentro de la referencia</span></div>" : '<div><b class="num">' + fmt(promMes(o, "comida") * 12 / 52) + "</b><span>por semana en promedio</span></div>") + "</div>" +
-      barrasMes(o, "comida") + vsAnterior(o, op, "comida") + "</section>";
+      (mm ? '<p class="wr-l">El mes con más gasto fue <b>' + monthName(mm.m) + "</b> (" + fmt(mm.comida) + ").</p>" : "") + barrasMes(o, "comida") + "</section>";
   }
   /* 4. Danko */
   if (o.danko) {
@@ -1566,7 +1572,8 @@ function suAnio(){
   if (sal.length) {
     var pp = sum(sal.filter(function(x){ return x.paga === "pablo"; }), function(x){ return x.monto; }), pu = sum(sal.filter(function(x){ return x.paga === "pau"; }), function(x){ return x.monto; });
     var mayor = sal.slice().sort(function(a, b){ return b.monto - a.monto; })[0];
-    h += '<section class="wr wr5"><p class="wr-k">Los findes</p><b class="wr-big num">' + sal.length + (sal.length === 1 ? " salida" : " salidas") + '</b><p class="wr-l">por ' + fmt(o.finde) + ": " + fmt(o.finde / sal.length) + " cada una en promedio.</p>" +
+    var fs = {}; sal.forEach(function(x){ fs[weekStart(x.fecha)] = 1; }); var nfs = Object.keys(fs).length;
+    h += '<section class="wr wr5"><p class="wr-k">Los findes</p><b class="wr-big num">' + nfs + (nfs === 1 ? " fin de semana" : " fines de semana") + '</b><p class="wr-l">con salidas, por ' + fmt(o.finde) + ": " + fmt(o.finde / nfs) + " cada uno en promedio, en " + sal.length + " gastos.</p>" +
       '<div class="wr-g"><div><b class="num">' + fmt(pp) + '</b><span>pagó Pablo</span></div><div><b class="num">' + fmt(pu) + "</b><span>pagó Pau</span></div></div>" +
       '<p class="wr-n">La más grande: ' + esc(movTitle(mayor)) + " (" + fmt(mayor.monto) + ", " + dShort(mayor.fecha) + ").</p></section>";
   }
@@ -1610,13 +1617,15 @@ function estadoDatos(){
   S.movs.forEach(function(x){ if (x.virtual) return; if (!ult || x.fecha > ult.fecha) ult = x; if (x.fecha >= ws && x.fecha <= TODAY) semana++; });
   var pagadas = ["arriendo", "ggcc", "luz", "gas", "internet", "streaming"].filter(function(sub){ return S.movs.some(function(x){ return x.cat === "hogar" && x.sub === sub && mk(x.fecha) === m; }); }).length;
   var pc = navCount(), avisos = pc.hogar + pc.danko + pc.finde + pc.otros;
+  var fSaldo = c.fecha || "2026-10-01"; S.liqs.forEach(function(l){ if (l.tipo === "ajuste" && l.fecha > fSaldo) fSaldo = l.fecha; });
+  var diasSaldo = Math.round((parse(TODAY) - parse(fSaldo)) / 864e5);
   var diasUlt = ult ? Math.round((parse(TODAY) - parse(ult.fecha)) / 864e5) : 99;
   var L = [
     ["Conexión", conn ? "Planilla compartida · " + syncText() : "Solo en este celular", !!conn && !syncErr, "#ajustes"],
     ["Último registro", ult ? (diasUlt === 0 ? "hoy" : diasUlt === 1 ? "ayer" : "hace " + diasUlt + " días") + " · " + movTitle(ult) : "todavía nada", diasUlt <= 4, ""],
     ["Esta semana", semana + (semana === 1 ? " registro" : " registros"), semana > 0 || parse(TODAY).getDay() === 1, ""],
     ["Cuentas de " + monthName(m), pagadas + " de 6 anotadas", pagadas >= 6 || +TODAY.slice(8, 10) <= 5, "#hogar"],
-    ["Saldo de la cuenta familiar", c.conocido ? "anotado el " + dShort(c.fecha) : "falta anotar el saldo real", !!c.conocido, "#ajustes"],
+    ["Saldo de la cuenta familiar", c.conocido ? "revisado con el banco el " + dShort(fSaldo) + (diasSaldo > 35 ? " · conviene revisarlo" : "") : "falta anotar el saldo real", !!c.conocido && diasSaldo <= 35, "#ajustes"],
     ["Transferencias", avisos ? avisos + " por hacer" : "al día", !avisos, ""]
   ];
   var malos = L.filter(function(x){ return !x[2]; }).length;
@@ -2063,22 +2072,29 @@ function openSheet(o){
 function closeSheet(){ F = null; document.getElementById("sheet-root").innerHTML = ""; document.body.style.overflow = ""; }
 /* «Lo de siempre»: los gastos que más se repiten en cada grupo, para anotarlos con un toque */
 function atajos(g){
-  var desde = addDays(TODAY, -120), m = {};
+  var desde = addDays(TODAY, -120), m = {}, gen = {};
+  var norm = function(s){ return (s || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " "); };
+  var poner = function(M, k, x, nota){
+    var o = M[k];
+    if (!o) o = M[k] = { cat: x.cat, tipo: x.tipo || null, paga: x.paga, corre: correOf(x), nota: nota, n: 0, last: "", cnt: {} };
+    o.n++; o.cnt[x.monto] = (o.cnt[x.monto] || 0) + 1;
+    if (x.fecha >= o.last) { o.last = x.fecha; o.monto = x.monto; o.partes = nota ? x.partes || null : null; if (nota) o.nota = nota; }
+  };
   S.movs.forEach(function(x){
     if (x.fecha < desde || groupOf(x.cat) !== g || x.cat === "hogar" || x.virtual) return;
-    var nota = (x.nota || "").trim(), co = correOf(x);
-    var k = [x.cat, x.tipo || "", x.paga, co, nota.toLowerCase()].join("|");
-    var o = m[k];
-    if (!o) o = m[k] = { cat: x.cat, tipo: x.tipo || null, paga: x.paga, corre: co, nota: nota, n: 0, last: "", cnt: {} };
-    o.n++; o.cnt[x.monto] = (o.cnt[x.monto] || 0) + 1;
-    if (x.fecha >= o.last) { o.last = x.fecha; o.monto = x.monto; o.partes = x.partes || null; }
+    var nota = (x.nota || "").trim(), base = [x.cat, x.tipo || "", x.paga, correOf(x)].join("|");
+    if (nota) poner(m, base + "|" + norm(nota), x, nota);
+    if (x.cat !== "danko") poner(gen, base, x, "");
   });
-  var arr = Object.keys(m).map(function(k){ return m[k]; }).filter(function(o){ return o.n >= 2; });
+  var esp = Object.keys(m).map(function(k){ return m[k]; }).filter(function(o){ return o.n >= 2; });
+  var gn = Object.keys(gen).map(function(k){ return gen[k]; }).filter(function(o){ return o.n >= 3; });
+  var arr = gn.concat(esp);
   arr.sort(function(a, b){ return b.n - a.n || (a.last < b.last ? 1 : -1); });
   return arr.slice(0, 4).map(function(o){
     o.fijo = o.cnt[o.monto] >= 2 ? o.monto : 0;
     o.label = o.nota || (o.cat === "comp" ? COMP_T[o.tipo] : o.cat === "otros" ? OTROS_T[o.tipo] : o.cat === "carmen" ? CARMEN_T[o.tipo] : (CATS[o.cat] || {}).n || "Gasto");
-    o.sub = (o.paga === "cf" ? "Cuenta familiar" : NAME[o.paga]) + (o.fijo ? " · " + fmt(o.fijo) : " · último " + fmt(o.monto));
+    o.sub = (o.paga === "cf" ? "Cuenta familiar" : NAME[o.paga]) + (o.corre !== "ambos" ? " · solo de " + NAME[o.corre] : "") + (o.fijo ? " · " + fmt(o.fijo) : o.nota ? " · último " + fmt(o.monto) : " · " + o.n + " veces");
+    if (!o.nota) o.monto = o.fijo || 0;
     return o;
   });
 }
@@ -2262,7 +2278,7 @@ function exportarXlsx(){
   var mv = [["Fecha", "Mes", "Grupo", "Categoría", "Tipo o cuenta", "Detalle", "Pagó", "De quién es", "Parte de Pablo", "Parte de Pau", "Monto", "Estado", "Id", "Id transferencia"]];
   S.movs.slice().sort(function(a, b){ return a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0; }).forEach(function(x){
     mv.push([x.fecha, mk(x.fecha), GROUPS[groupOf(x.cat)], (CATS[x.cat] || {}).n || x.cat, tipoTxt(x), x.nota || "", NAME[x.paga] || x.paga, corre(x), x.paga === "cf" ? "" : Math.round(parte(x, "pablo")), x.paga === "cf" ? "" : Math.round(parte(x, "pau")), x.monto,
-      x.paga !== "cf" && correOf(x) === x.paga ? "Regalo, sin devolución" : x.liqId ? "Transferido" : x.paga === "cf" ? "Cuenta familiar" : "Pendiente", x.id, x.liqId || ""]);
+      x.paga !== "cf" && correOf(x) === x.paga ? "Regalo, sin devolución" : x.liqId ? "Transferido" : x.paga === "cf" ? "Cuenta familiar" : x.fecha < "2026-09-21" ? "Antes de la app" : "Pendiente", x.id, x.liqId || ""]);
   });
   H.push({ n: "Movimientos", w: [11, 8, 8, 18, 18, 30, 15, 22, 13, 13, 12, 20, 12, 14], f: mv });
   var tr = [["Fecha", "Qué", "Período", "Pau a Pablo", "Pablo a Pau", "Pau a la cuenta", "Pablo a la cuenta", "Cuenta a Pablo", "Cuenta a Pau", "Ajuste", "Gastos", "Detalle", "Id"]];
@@ -2278,7 +2294,7 @@ function exportarXlsx(){
   }
   H.push({ n: "Mensual", w: [9, 11, 11, 9, 9, 9, 9, 9, 10, 12, 12, 10, 10, 10, 10, 11, 15], f: me });
   var se = [["Semana (lunes)", "Supermercado", "Feria", "Total", "Referencia", "Diferencia"]];
-  for (var w = weekStart("2026-10-01"); w <= weekStart(TODAY); w = addDays(w, 7)) { var fw = foodWeekCalc(w); se.push([w, fw.su, fw.fe, fw.total, fw.pres, fw.pres - fw.total]); }
+  for (var w = weekStart("2026-11-02"); w <= weekStart(TODAY); w = addDays(w, 7)) { var fw = foodWeekCalc(w); se.push([w, fw.su, fw.fe, fw.total, fw.pres, fw.pres - fw.total]); }
   H.push({ n: "Semanas de alimentación", w: [14, 13, 11, 11, 11, 11], f: se });
   var c = S.config, aj = [["Ajuste", "Valor"]];
   (c.aportes || []).forEach(function(a){ aj.push(["Aportes desde " + a.desde, "Pablo " + a.pablo + " · Pau " + a.pau]); });
