@@ -1,8 +1,9 @@
 /* Hogar: funciona sin señal con la última versión descargada. Cambien VERSION al publicar cambios. */
-var VERSION = "hogar-2026-12-12a";
+var VERSION = "hogar-2026-12-18a";
 var ARCHIVOS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+var FUENTES = ["./fonts/atkinson-hyperlegible-latin-400-normal.woff2", "./fonts/atkinson-hyperlegible-latin-700-normal.woff2", "./fonts/archivo-latin-wdth-normal.woff2", "./fonts/onest-latin-wght-normal.woff2"];
 self.addEventListener("install", function (e) {
-  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(ARCHIVOS); }));
+  e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(ARCHIVOS).then(function () { return Promise.all(FUENTES.map(function (f) { return c.add(f).catch(function () {}); })); }); }));
   self.skipWaiting();
 });
 self.addEventListener("activate", function (e) {
