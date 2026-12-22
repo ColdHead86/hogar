@@ -959,8 +959,11 @@ function renderSync(){
   if (el) { el.textContent = syncText(); el.className = "sync " + (!conn ? "off" : syncErr ? "err" : queue.length || syncing ? "busy" : "ok"); }
 }
 /* ---------- Reglas ---------- */
-function dankoEnd(s, corte){ corte = corte || S.config.corte; var d = parse(s); if (d.getDate() <= corte) return iso(new Date(d.getFullYear(), d.getMonth(), corte)); return iso(new Date(d.getFullYear(), d.getMonth() + 1, corte)); }
-function dankoStart(end, corte){ corte = corte || S.config.corte; var d = parse(end); return iso(new Date(d.getFullYear(), d.getMonth() - 1, corte + 1)); }
+/* Corte de la tarjeta: día habitual (config.corte) y excepciones por mes (config.cortes = { "2026-12": "2026-12-18" }) */
+function corteDe(m){ var o = S.config.cortes && S.config.cortes[m]; return o && o.slice(0, 7) === m ? o : m + "-" + pad(Math.min(S.config.corte, daysIn(m))); }
+function dankoEnd(s){ var m = s.slice(0, 7), c = corteDe(m); return s <= c ? c : corteDe(addMonths(m, 1)); }
+function dankoStart(end){ return addDays(corteDe(addMonths(end.slice(0, 7), -1)), 1); }
+function corteTxt(){ return dShort(dankoEnd(TODAY)); }
 function recById(id){ for (var i = 0; i < S.config.rec.length; i++) if (S.config.rec[i].id === id) return S.config.rec[i]; return null; }
 function recAmount(id, date){ var r = recById(id); if (!r) return 0; var v = 0; r.hist.slice().sort(function(a, b){ return a.desde < b.desde ? -1 : 1; }).forEach(function(h){ if (h.desde <= date) v = h.monto; }); return v; }
 function aporte(m){ var d = m + "-01", a = { pablo: 0, pau: 0 }; S.config.aportes.slice().sort(function(x, y){ return x.desde < y.desde ? -1 : 1; }).forEach(function(x){ if (x.desde <= d) a = x; }); return { pablo: a.pablo, pau: a.pau, total: a.pablo + a.pau }; }
@@ -1192,7 +1195,7 @@ var INFO = {
     return { t: "Pendiente entre ustedes", h:
       isec("Qué muestra", ip("Todo lo que falta transferir entre Pablo, Pau y la cuenta familiar. Cada cosa se transfiere por separado y en su fecha, para que no se acumule.")) +
       isec("Ahora", p.length ? p.map(function(x){ return kv(esc(x.t) + '<span class="q"> · ' + esc(x.d) + "</span>", x.r == null ? esc(x.txt || "falta información") : fmt(Math.abs(x.r)) + " " + dirShort(x.r)); }).join("") : ip("Nada pendiente.")) +
-      isec("Cuándo se transfiere cada cosa", kv("Hogar (arriendo y cuentas)", "del 2 al 5") + kv("Cuentas que llegan después", "al pagarlas") + kv("Salidas y otros", "cada domingo") + kv("Danko", "corte del día " + S.config.corte) + kv("Carmen", "una vez al mes")) +
+      isec("Cuándo se transfiere cada cosa", kv("Hogar (arriendo y cuentas)", "del 2 al 5") + kv("Cuentas que llegan después", "al pagarlas") + kv("Salidas y otros", "cada domingo") + kv("Danko", "al corte de la tarjeta (" + corteTxt() + ")") + kv("Carmen", "una vez al mes")) +
       isec("Cómo leerlo", ip("«Pau a Pablo» significa que Pau le transfiere a Pablo. Los montos de Danko marcados «si se cerrara hoy» cambian hasta el día del corte.")) };
   },
   cuentas: function(m){
@@ -1257,7 +1260,7 @@ var INFO = {
   "liq-danko": function(e){
     var dk = dankoCalc(e), cfp = sum(dk.items.filter(function(x){ return x.paga === "cf"; }), function(x){ return x.monto; });
     return { t: "Danko · " + dShort(dk.st) + " al " + dShort(e), h:
-      isec("Qué es", ip("Todos los gastos de Danko se reparten mitad y mitad. El período va del " + dShort(dk.st) + " al " + dShort(e) + " y cierra el día " + S.config.corte + ", al corte de la tarjeta de Pablo. La transferencia se hace cuando les acomode, normalmente a fin de mes junto con lo demás; Pau puede adelantarla.")) +
+      isec("Qué es", ip("Todos los gastos de Danko se reparten mitad y mitad. El período va del " + dShort(dk.st) + " al " + dShort(e) + ", que es la fecha de corte de la tarjeta de Pablo. Si el banco corta otro día, se cambia en Ajustes › Corte de la tarjeta. La transferencia se hace cuando les acomode, normalmente a fin de mes junto con lo demás; Pau puede adelantarla.")) +
       isec("Gastos del período", mlist(dk.items, "Sin gastos en este período.")) +
       isec("Cómo se calcula", kv("Pagó Pablo", fmt(dk.pPablo)) + kv("Pagó Pau", fmt(dk.pPau)) + (cfp ? kv("Pagado con la cuenta familiar", fmt(cfp)) : "") + kv("Total del período", fmt(dk.total)) + kv(dirText(dk.r), fmt(Math.abs(dk.r)), true)) +
       isec("Notas", ip("El seguro Cactus se suma solo en cada período, pagado por Pau. Lo pagado con la cuenta familiar ya es de los dos, así que suma al total pero no cambia lo que se deben.") + (dk.enCurso ? ip("El período sigue abierto: la cifra cambia hasta el corte.") : "")) };
@@ -1411,7 +1414,7 @@ function lineChart(o){
 /* ---------- Avance del período: gasto acumulado día a día ---------- */
 var AV_G = { hogar: "Comida", finde: "Finde", danko: "Danko", otros: "Otros", todo: "Todo lo variable" };
 function avRange(g, m){
-  if (g === "danko") { var e = m === mk(TODAY) ? dankoEnd(TODAY) : m + "-" + pad(S.config.corte); return { from: dankoStart(e), to: e }; }
+  if (g === "danko") { var e = m === mk(TODAY) ? dankoEnd(TODAY) : corteDe(m); return { from: dankoStart(e), to: e }; }
   return { from: m + "-01", to: m + "-" + pad(daysIn(m)) };
 }
 function avPrev(g, r){
@@ -1806,7 +1809,7 @@ function viewHogar(){
 function periodoTotal(e){ var dk = dankoCalc(e); return sum(movsIn(dk.st, e, "danko"), function(x){ return x.monto; }) + sum(dk.virts, function(x){ return x.monto; }); }
 function viewDanko(){
   var ce = dankoEnd(TODAY), dk = dankoCalc(ce), days = Math.round((parse(ce) - parse(TODAY)) / 864e5);
-  var h = topBar("Danko", "Cierra el " + S.config.corte);
+  var h = topBar("Danko", "Cierra el " + dShort(ce));
   h += '<div class="stack">' + banners();
   var prev = [], e = dankoEnd(addDays(dk.st, -1));
   for (var i = 0; i < 6 && dankoStart(e) >= "2026-02-20"; i++) { prev.push(periodoTotal(e)); e = dankoEnd(addDays(dankoStart(e), -1)); }
@@ -2269,6 +2272,22 @@ function numHist(){
   return h;
 }
 
+/* Corte de la tarjeta (Danko) */
+function corteCerrado(c){ return !!liqFind("danko", c) || c <= S.config.dankoLiqHasta; }
+function corteCard(){
+  var m0 = mk(TODAY), ms = [addMonths(m0, -1), m0, addMonths(m0, 1)], ce = dankoEnd(TODAY);
+  var h = '<section class="card" id="corte"><h2>Corte de la tarjeta · Danko</h2><p class="sub">Cada período de Danko cierra el día de corte de la tarjeta de Pablo. Si el banco corta otro día, cámbienlo aquí: lo comprado después del corte pasa al período siguiente.</p>';
+  h += '<div class="field" style="margin-top:12px"><label for="ct-dia">Día habitual de corte</label><select id="ct-dia" class="input">';
+  for (var d = 1; d <= 28; d++) h += '<option value="' + d + '"' + (d === S.config.corte ? " selected" : "") + ">" + d + "</option>";
+  h += "</select></div>";
+  ms.forEach(function(m){
+    var c = corteDe(m), lock = corteCerrado(c), dist = !!(S.config.cortes && S.config.cortes[m]);
+    h += '<div class="field" style="margin-top:10px"><label for="ct-' + m + '">Corte de ' + monthName(m) + " de " + m.slice(0, 4) + (lock ? " · ya transferido" : dist ? " · distinto del habitual" : "") + '</label><input type="date" id="ct-' + m + '" class="input" value="' + c + '" min="' + m + '-01" max="' + m + "-" + pad(daysIn(m)) + '" data-ini="' + c + '" data-dist="' + (dist ? 1 : 0) + '"' + (lock ? " disabled" : "") + "></div>";
+  });
+  h += '<p class="hint">Período en curso: del ' + dShort(dankoStart(ce)) + " al " + dShort(ce) + ". Un período que ya se transfirió no se puede mover.</p>";
+  h += '<div style="margin-top:10px"><button type="button" class="btn block" data-act="corte-save">Guardar corte</button></div></section>';
+  return h;
+}
 /* Ajustes */
 function viewAjustes(){
   var h = topBar("Ajustes", "Apariencia, montos y respaldo"), me = S.me || "pablo";
@@ -2319,6 +2338,7 @@ function viewAjustes(){
   if (ui.edit === "aporte") h += '<div class="editor"><div class="two"><div class="field"><label for="ap-pablo">Pablo</label><input id="ap-pablo" class="input num" inputmode="numeric" data-money="1"></div><div class="field"><label for="ap-pau">Pau</label><input id="ap-pau" class="input num" inputmode="numeric" data-money="1"></div></div><div class="field"><label for="ap-desde">Rige desde</label><select id="ap-desde" class="input">' + [0, 1, 2, 3].map(function(k){ var mm = addMonths(mk(TODAY), k); return '<option value="' + mm + '"' + (k === 1 ? " selected" : "") + ">" + monthLabel(mm) + "</option>"; }).join("") + '</select></div><div class="btns"><button type="button" class="btn quiet" data-act="rec-close">Cancelar</button><button type="button" class="btn" data-act="ap-save">Guardar</button></div></div>';
   else h += '<div style="padding:8px 0 10px"><button type="button" class="btn sec block" data-act="rec-open" data-v="aporte">Cambiar aportes</button></div>';
   h += "</section>";
+  h += corteCard();
   /* Presupuestos */
   var pr = S.config.pres;
   h += '<section class="card"><h2>Presupuestos</h2><p class="sub">La semana de alimentación va de lunes a domingo. Invierno: junio a septiembre.</p><div class="two" style="margin-top:12px">' +
@@ -2468,14 +2488,14 @@ function payHint(){
   if (c === "comp") return p === "cf" ? "Sale de la cuenta familiar; no hay nada que transferir." : "Se transfiere el domingo, o antes si prefieren. Si ya lo transfirieron, márcalo abajo.";
   if (c === "otros") return p === "cf" ? "Sale de la cuenta familiar; no hay nada que transferir." : "Se transfiere cuando les acomode, por ejemplo a fin de mes.";
   if (c === "danko" && p === "cf") return "Ya es de los dos: no entra en la transferencia.";
-  if (c === "danko") return "Mitad y mitad, al corte del " + S.config.corte + ".";
+  if (c === "danko") return "Mitad y mitad, al corte del " + corteTxt() + ".";
   if (c === "carmen") return "Mitad y mitad una vez al mes.";
   return "";
 }
 function correHint(){
   var p = F.paga, c = F.corre;
   if (c === p) return "Lo asume " + NAME[p] + ": no se devuelve ni se reparte.";
-  var when = F.cat === "danko" ? "al corte del " + S.config.corte : F.cat === "comp" ? "el domingo" : F.cat === "otros" ? "cuando les acomode" : F.cat === "carmen" ? "a fin de mes" : "en Hogar › Por transferir";
+  var when = F.cat === "danko" ? "al corte del " + corteTxt() : F.cat === "comp" ? "el domingo" : F.cat === "otros" ? "cuando les acomode" : F.cat === "carmen" ? "a fin de mes" : "en Hogar › Por transferir";
   return NAME[c] + " le devuelve " + (F.monto ? fmt(F.monto) : "el total") + " a " + NAME[p] + ", " + when + ".";
 }
 function repHint(){
@@ -2624,7 +2644,7 @@ function exportarXlsx(){
   H.push({ n: "Semanas de alimentación", w: [14, 13, 11, 11, 11, 11], f: se });
   var c = S.config, aj = [["Ajuste", "Valor"]];
   (c.aportes || []).forEach(function(a){ aj.push(["Aportes desde " + a.desde, "Pablo " + a.pablo + " · Pau " + a.pau]); });
-  aj.push(["Supermercado por semana", c.food.super], ["Feria por semana", c.food.feria], ["Otros con la cuenta familiar, al mes", c.pres.otro || 0], ["Día de corte de Danko", c.corte], ["Saldo de la cuenta familiar", (c.cf.conocido ? "" : "sin saldo real · ") + c.cf.saldo + " al " + c.cf.fecha]);
+  aj.push(["Supermercado por semana", c.food.super], ["Feria por semana", c.food.feria], ["Otros con la cuenta familiar, al mes", c.pres.otro || 0], ["Día de corte de Danko", c.corte], ["Cortes distintos del habitual", Object.keys(c.cortes || {}).sort().map(function(m){ return c.cortes[m]; }).join(", ") || "ninguno"], ["Saldo de la cuenta familiar", (c.cf.conocido ? "" : "sin saldo real · ") + c.cf.saldo + " al " + c.cf.fecha]);
   (c.rec || []).forEach(function(r){ var h2 = r.hist.slice().sort(function(a, b){ return a.desde < b.desde ? -1 : 1; }); var u = h2[h2.length - 1]; if (u) aj.push(["Recurrente · " + r.id, u.monto + " desde " + u.desde + (r.paga ? " · paga " + (NAME[r.paga] || r.paga) : "")]); });
   H.push({ n: "Ajustes", w: [36, 50], f: aj });
   var blob = libroXlsx(H), a = document.createElement("a");
@@ -2853,6 +2873,27 @@ document.addEventListener("click", function(e){
       ui.edit = null; save(); render(); toast("Aportes nuevos desde " + monthName(mk(ad)) + ": Pablo " + fmt(a1) + ", Pau " + fmt(a2) + ".");
       break;
     case "payer": S.config.payer[el.getAttribute("data-sub")] = v; var rr = recById(el.getAttribute("data-sub")); if (rr && v !== "cf") rr.paga = v; save(); render(); break;
+    case "corte-save":
+      var cfg = S.config, dia = +document.getElementById("ct-dia").value || cfg.corte, cs = Object.assign({}, cfg.cortes || {});
+      /* Los períodos ya transferidos conservan su fecha aunque cambie el día habitual */
+      S.liqs.forEach(function(l){ if (l.tipo === "danko" && /^\d{4}-\d{2}-\d{2}$/.test(l.clave)) cs[l.clave.slice(0, 7)] = l.clave; });
+      if (cfg.dankoLiqHasta) cs[cfg.dankoLiqHasta.slice(0, 7)] = cfg.dankoLiqHasta;
+      /* Si cambia el día habitual, los meses anteriores quedan como estaban (historial y promedios) */
+      if (dia !== cfg.corte) { var mm0 = S.movs.reduce(function(a, x){ return x.fecha < a ? x.fecha : a; }, TODAY).slice(0, 7); for (var mm = mm0; mm < addMonths(mk(TODAY), -1); mm = addMonths(mm, 1)) if (!cs[mm]) cs[mm] = corteDe(mm); }
+      var bad = "";
+      document.querySelectorAll('#corte input[type="date"]').forEach(function(inp){
+        if (inp.disabled) return; var m = inp.id.slice(3), v = inp.value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || v.slice(0, 7) !== m) { bad = "La fecha de corte de " + monthName(m) + " tiene que ser de ese mes."; return; }
+        if (v === inp.getAttribute("data-ini") && inp.getAttribute("data-dist") !== "1") return; /* sin tocar: sigue el día habitual */
+        cs[m] = v;
+      });
+      if (bad) { toast(bad); break; }
+      Object.keys(cs).forEach(function(m){ if (cs[m] === m + "-" + pad(Math.min(dia, daysIn(m)))) delete cs[m]; });
+      cfg.corte = dia; cfg.cortes = cs;
+      if (!Object.keys(cs).length) delete cfg.cortes;
+      var ce2 = dankoEnd(TODAY);
+      save(); render(); toast("Corte guardado. Período en curso: del " + dShort(dankoStart(ce2)) + " al " + dShort(ce2) + ".");
+      break;
     case "pres-save":
       var g = function(id){ return digits(document.getElementById(id).value); };
       S.config.food.super = g("pr-super") || S.config.food.super; S.config.food.feria = g("pr-feria") || S.config.food.feria;

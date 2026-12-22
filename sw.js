@@ -1,5 +1,5 @@
 /* Hogar: funciona sin señal con la última versión descargada. Cambien VERSION al publicar cambios. */
-var VERSION = "hogar-2026-12-18a";
+var VERSION = "hogar-2026-12-22a";
 var ARCHIVOS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 var FUENTES = ["./fonts/atkinson-hyperlegible-latin-400-normal.woff2", "./fonts/atkinson-hyperlegible-latin-700-normal.woff2", "./fonts/archivo-latin-wdth-normal.woff2", "./fonts/onest-latin-wght-normal.woff2"];
 self.addEventListener("install", function (e) {
