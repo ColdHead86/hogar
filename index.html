@@ -470,6 +470,17 @@ tbody th{font-weight:700}
 .resumen .rs-d{flex:none;width:10px;height:10px;border-radius:50%;margin-top:6px;background:var(--accent)}
 .resumen .rs-d.ok{background:var(--ok)} .resumen .rs-d.warn{background:var(--warn)}
 .resumen .btns{margin-top:8px}
+.hero button.over{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:0;font-family:inherit;min-height:44px;line-height:1.3}
+.hero button.over svg{width:18px;height:18px;flex:none}
+.hero button.over.soft{background:rgba(255,255,255,.16);color:var(--hero-fg)}
+.hero .split small{font-size:12.5px;color:var(--hero-fg2);line-height:1.25}
+.hero:not(.g-hogar) .split > div{gap:3px}
+.line .ln{display:flex;align-items:flex-start;white-space:normal!important}
+.ln .chk{margin-top:0}
+.ln-x{display:flex;flex-direction:column;min-width:0;white-space:normal!important}
+.ln-t{overflow-wrap:anywhere;white-space:normal!important}
+.ln-x .q{font-size:13.5px;line-height:1.3;white-space:normal!important}
+#ap,#con,#rec,#paga,#aportes,#corte,#pres,#cf,#resp,#sec-liq{scroll-margin-top:12px}
 .hero-note{margin:10px 0 0;font-size:13.5px;color:var(--hero-fg2)}
 </style>
 </head>
@@ -517,6 +528,16 @@ function digits(s){ var v = parseInt(String(s || "").replace(/\D/g, ""), 10); re
 function grp(n){ return n ? Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".") : ""; }
 
 var TODAY = iso(new Date());
+/* Si la app queda abierta en segundo plano hasta el día siguiente, la fecha y los períodos se ponen al día solos */
+function refrescarHoy(){
+  var d = iso(new Date()); if (d === TODAY) return false;
+  var m0 = mk(TODAY), ce0 = dankoEnd(TODAY); TODAY = d;
+  ["hogar", "finde", "otros"].forEach(function(g){ if (ui.mm[g] === m0) ui.mm[g] = mk(d); });
+  if (ui.mm.danko === ce0) ui.mm.danko = dankoEnd(d);
+  if (ui.numMonth === m0) ui.numMonth = mk(d);
+  if (!document.getElementById("sheet-root").innerHTML && !ui.edit && !ui.confirm && !(document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName))) { var y = window.scrollY; render(); window.scrollTo(0, y); }
+  return true;
+}
 var NAME = { cf: "Cuenta familiar", pablo: "Pablo", pau: "Pau" };
 function other(p){ return p === "pablo" ? "pau" : "pablo"; }
 
@@ -765,9 +786,13 @@ function resumenCard(){
   if (fa.n && fa.cur - fa.alt > Math.max(20000, 0.25 * fa.alt)) it.push(["info", "Finde lleva <b>" + fmt(fa.cur) + "</b>, " + fmt(fa.cur - fa.alt) + " más que lo normal al " + dShort(TODAY) + ".", ""]);
   var n = rachaComida();
   if (n >= 2) it.push(["ok", "Llevan <b>" + n + " semanas seguidas</b> anotando la comida.", ""]);
-  var nc = navCount(), np = nc.hogar + nc.danko + nc.finde + nc.otros;
-  it.push(np ? ["warn", "Hay <b>" + np + (np === 1 ? " transferencia por hacer" : " transferencias por hacer") + "</b>; están marcadas con un número en la barra de abajo.", ""] : ["ok", "Todas las transferencias están al día.", ""]);
-  return '<section class="card tight resumen"><div class="card-h"><h2>En resumen</h2></div>' + it.slice(0, 5).map(function(x){
+  var deb = [], netT = 0;
+  ["hogar", "danko", "finde", "otros"].forEach(function(g){ var q = porCobrar(g); if (q.net) { netT += q.net; deb.push(GROUPS[g] + " " + fmt(Math.abs(q.net)) + (q.net < 0 ? " (Pablo a Pau)" : "")); } });
+  var rmR = reembMontos(reembItems()), devT = [rmR.cfAPablo ? fmt(rmR.cfAPablo) + " a Pablo" : "", rmR.cfAPau ? fmt(rmR.cfAPau) + " a Pau" : ""].filter(Boolean).join(" y ");
+  if (deb.length) it.unshift(["warn", "Por transferir ahora: " + deb.join(" · ") + "." + (deb.length > 1 && netT ? " Todo junto, " + dirText(netT) + " <b>" + fmt(Math.abs(netT)) + "</b>." : ""), '<button type="button" class="btn small sec" data-act="enviar" data-v="todo">Enviar el resumen</button>']);
+  if (devT) it.splice(deb.length ? 1 : 0, 0, ["warn", "La cuenta familiar tiene que devolver <b>" + devT + "</b>.", ""]);
+  if (!deb.length && !devT) it.push(["ok", "Todas las transferencias están al día.", ""]);
+  return '<section class="card tight resumen"><div class="card-h"><h2>En resumen</h2></div>' + it.slice(0, 6).map(function(x){
     return '<div class="rs-i"><span class="rs-d ' + x[0] + '"></span><div class="grow"><p>' + x[1] + "</p>" + (x[2] ? '<div class="btns">' + x[2] + "</div>" : "") + "</div></div>";
   }).join("") + "</section>";
 }
@@ -1097,17 +1122,28 @@ function foodWeekCalc(ws){
 function dirText(r){ return r > 0 ? "Pau le transfiere a Pablo" : r < 0 ? "Pablo le transfiere a Pau" : "Quedan a mano"; }
 function dirShort(r){ return r > 0 ? "Pau a Pablo" : r < 0 ? "Pablo a Pau" : "a mano"; }
 
-/* Pendientes para Inicio y para la pestaña Transferir */
+/* Carmen del mes está completa con dos visitas y las cotizaciones */
+function carmenLista(c){
+  var v = sum(c.all.filter(function(x){ return x.tipo === "visita"; }), function(x){ return Math.max(1, Math.round(x.monto / (recAmount("visita", x.fecha) || 30000))); });
+  return v >= 2 && c.all.some(function(x){ return x.tipo === "cotiz"; });
+}
+/* Lo pendiente de un grupo, separado: lo que ya cerró (due), lo último cerrado (main), lo anterior a eso (olds) y lo que sigue abierto (cur) */
+function porCobrar(g){
+  var p = pendientes().filter(function(x){ return pendGroup(x.k) === g; });
+  var due = p.filter(function(x){ return !x.abierto; }), nums = due.filter(function(x){ return typeof x.r === "number"; });
+  return { all: p, due: due, cur: p.filter(function(x){ return x.abierto; }), main: nums.length ? nums[nums.length - 1] : null, olds: nums.slice(0, -1), net: sum(nums, function(x){ return Math.round(x.r); }) };
+}
+/* Pendientes de todos los grupos */
 function pendientes(){
   var out = [], cur = mk(TODAY);
   for (var m = "2026-10"; m <= cur; m = addMonths(m, 1)) {
     var h = hogarCalc(m);
     if (!h.liq) {
-      if (h.listo) out.push({ k: "hogar-" + m, t: "Hogar · " + monthName(m), d: (h.have.ggcc ? "del 2 al 5 de " : "faltan gastos comunes · del 2 al 5 de ") + monthName(m), r: h.r.pauAPablo - h.r.pabloAPau, sort: m + "-05" });
+      if (h.listo) out.push({ k: "hogar-" + m, t: "Hogar · " + monthName(m), d: (h.have.ggcc ? "del 2 al 5 de " : "faltan gastos comunes · del 2 al 5 de ") + monthName(m), r: h.r.pauAPablo - h.r.pabloAPau, sort: m + "-05", old: m < cur });
       else if (m === cur) out.push({ k: "hogar-" + m, t: "Hogar · " + monthName(m), d: "anota el arriendo y los gastos comunes", r: null, sort: m + "-05" });
     }
     var c = carmenCalc(m);
-    if (c.items.length) out.push({ k: "carmen-" + m, t: "Carmen · " + monthName(m), d: c.visitas + (c.visitas === 1 ? " visita" : " visitas") + (c.items.some(function(x){ return x.tipo === "cotiz"; }) ? " y cotizaciones" : ""), r: c.r, sort: m + "-28" });
+    if (c.items.length) out.push({ k: "carmen-" + m, t: "Carmen · " + monthName(m), d: c.visitas + (c.visitas === 1 ? " visita" : " visitas") + (c.items.some(function(x){ return x.tipo === "cotiz"; }) ? " y cotizaciones" : ""), r: c.r, sort: m + "-28", old: m < cur, abierto: m === cur && +TODAY.slice(8, 10) < 25 && !carmenLista(c) });
   }
   if (liqFind("hogar", cur)) {
     var nm = addMonths(cur, 1), hn = hogarCalc(nm);
@@ -1120,15 +1156,15 @@ function pendientes(){
   var cs = weekStart(TODAY);
   for (var w = weekStart("2026-10-01"); w <= cs; w = addDays(w, 7)) {
     var s = semanaCalc(w);
-    if (s.items.length) out.push({ k: "semana-" + w, t: w === cs ? "Esta semana" : "Semana del " + dShort(w), d: (s.hechos.length ? "ya transfirieron " + fmt(s.hecho) + " · " : "") + (w === cs ? "puede ser antes del " + dDay(s.we) : "del " + dShort(w) + " al " + dShort(s.we)), r: s.r, sort: s.we });
+    if (s.items.length) out.push({ k: "semana-" + w, t: w === cs ? "Esta semana" : "Semana del " + dShort(w), d: (s.hechos.length ? "ya transfirieron " + fmt(s.hecho) + " · " : "") + (w === cs ? "puede ser antes del " + dDay(s.we) : "del " + dShort(w) + " al " + dShort(s.we)), r: s.r, sort: s.we, old: w < addDays(cs, -7), abierto: w === cs && TODAY < s.we });
   }
   var ce = dankoEnd(TODAY);
   for (var e = dankoEnd(addDays(S.config.dankoLiqHasta, 1)); e <= ce; e = dankoEnd(addDays(e, 1))) {
     var dk = dankoCalc(e);
-    if (!dk.done && dk.items.length) out.push({ k: "danko-" + e, t: "Danko · " + dShort(dk.st) + " al " + dShort(e), d: dk.enCurso ? "en curso · cierra el " + dShort(e) : "cerrado · cuando les acomode", r: dk.r, sort: e, danko: true, cur: dk.enCurso });
+    if (!dk.done && dk.items.length) out.push({ k: "danko-" + e, t: "Danko · " + dShort(dk.st) + " al " + dShort(e), d: dk.enCurso ? "en curso · cierra el " + dShort(e) : "cerró el " + dShort(e), r: dk.r, sort: e, danko: true, cur: dk.enCurso, abierto: dk.enCurso, old: e < addDays(dankoStart(ce), -1) });
   }
   var oc = otrosCalc();
-  if (oc.items.length && Math.round(oc.r) !== 0) out.push({ k: "otros", t: "Otros", d: oc.items.length + (oc.items.length === 1 ? " gasto" : " gastos") + " · cuando les acomode", r: oc.r, sort: TODAY });
+  if (oc.items.length && Math.round(oc.r) !== 0) out.push({ k: "otros", t: "Otros", d: oc.items.length + (oc.items.length === 1 ? " gasto" : " gastos") + " · desde el " + dShort(oc.items[0].fecha), r: oc.r, sort: TODAY, old: mk(oc.items[0].fecha) < cur });
   out.sort(function(x, y){ return x.sort < y.sort ? -1 : 1; });
   return out;
 }
@@ -1188,14 +1224,14 @@ var INFO = {
       isec("Qué muestra", ip("Cuánto llevan gastado en supermercado y feria esta semana, de " + dDay(ws) + " a " + dDay(f.we) + ", y cuánto queda del presupuesto semanal.")) +
       isec("Cómo se calcula", kv("Presupuesto supermercado", fmt(S.config.food.super)) + kv("Presupuesto feria", fmt(S.config.food.feria)) + kv("Presupuesto de la semana", fmt(f.pres), true) + kv("Gastado en supermercado", minus(f.su)) + kv("Gastado en feria", minus(f.fe)) + kv(left >= 0 ? "Queda" : "Sobre el presupuesto", fmt(Math.abs(left)), true) + kv("Para cada día que queda (" + dLeft + ", contando hoy)", fmt(Math.max(0, left) / dLeft))) +
       isec("Compras de la semana", mlist(items, "Todavía no hay compras esta semana.")) +
-      isec("Qué incluye", ip("Todas las compras de supermercado y feria, pagadas con la cuenta familiar o por uno de ustedes. Si las paga uno con su plata, la cuenta familiar se lo devuelve: aparece en Hogar › Por transferir, en «Reembolsos de la cuenta familiar».") + ip("No incluye salidas a comer ni compras para la casa, que van en «Salida» y «Otros». El presupuesto es una referencia para organizarse y se cambia en Ajustes.")) };
+      isec("Qué incluye", ip("Todas las compras de supermercado y feria, pagadas con la cuenta familiar o por uno de ustedes. Si las paga uno con su plata, la cuenta familiar se lo devuelve: aparece en Hogar › Por transferir, en «Devoluciones».") + ip("No incluye salidas a comer ni compras para la casa, que van en «Salida» y «Otros». El presupuesto es una referencia para organizarse y se cambia en Ajustes.")) };
   },
   pend: function(){
     var p = pendientes();
     return { t: "Pendiente entre ustedes", h:
       isec("Qué muestra", ip("Todo lo que falta transferir entre Pablo, Pau y la cuenta familiar. Cada cosa se transfiere por separado y en su fecha, para que no se acumule.")) +
       isec("Ahora", p.length ? p.map(function(x){ return kv(esc(x.t) + '<span class="q"> · ' + esc(x.d) + "</span>", x.r == null ? esc(x.txt || "falta información") : fmt(Math.abs(x.r)) + " " + dirShort(x.r)); }).join("") : ip("Nada pendiente.")) +
-      isec("Cuándo se transfiere cada cosa", kv("Hogar (arriendo y cuentas)", "del 2 al 5") + kv("Cuentas que llegan después", "al pagarlas") + kv("Salidas y otros", "cada domingo") + kv("Danko", "al corte de la tarjeta (" + corteTxt() + ")") + kv("Carmen", "una vez al mes")) +
+      isec("Cuándo se transfiere cada cosa", kv("Hogar (arriendo y cuentas)", "del 2 al 5") + kv("Cuentas que llegan después", "al pagarlas") + kv("Finde", "cada domingo") + kv("Otros", "cuando les acomode") + kv("Danko", "al corte de la tarjeta (" + corteTxt() + ")") + kv("Carmen", "una vez al mes")) +
       isec("Cómo leerlo", ip("«Pau a Pablo» significa que Pau le transfiere a Pablo. Los montos de Danko marcados «si se cerrara hoy» cambian hasta el día del corte.")) };
   },
   cuentas: function(m){
@@ -1243,7 +1279,7 @@ var INFO = {
     return { t: "Otros", h:
       isec("Qué es", ip("Gastos compartidos sin fecha fija: conciertos, eventos, cosas para la casa. Cada gasto se reparte mitad y mitad o como lo anoten, igual que en Finde.")) +
       isec("Detalle", mlist(oc.items) + kv(oc.r > 0 ? "Pau le debe a Pablo" : oc.r < 0 ? "Pablo le debe a Pau" : "Están a mano", fmt(Math.abs(oc.r)), true)) +
-      isec("Cuándo", ip("Cuando les acomode: de a un gasto o todo junto, por ejemplo a fin de mes. Desde el 25 aparece el aviso en la pestaña.")) };
+      isec("Cuándo", ip("Cuando les acomode: de a un gasto o todo junto, por ejemplo a fin de mes. Desde el 25, o si queda algo de un mes anterior, aparece el aviso en la barra de abajo.")) };
   },
   "liq-semana": function(ws){
     var s = semanaCalc(ws), rows = "";
@@ -1251,7 +1287,7 @@ var INFO = {
       var pp = x.partes || { pablo: x.monto / 2, pau: x.monto / 2 };
       rows += mline(x, x.paga === "cf" ? "cuenta familiar" : "Pablo " + fmt(pp.pablo) + ", Pau " + fmt(pp.pau));
     });
-    return { t: "Salidas y otros · semana del " + dShort(ws), h:
+    return { t: "Finde · semana del " + dShort(ws), h:
       isec("Qué es", ip("Salidas a comer y compras compartidas (sábanas, cojines, arreglos) de la semana, de lunes a domingo. Se transfieren el domingo para que no se acumulen.")) +
       isec("Gastos", rows || ip("Nada anotado.")) +
       isec("Cómo se calcula", kv("Pau le debe a Pablo (su parte de lo que pagó Pablo)", fmt(s.debePau)) + kv("Pablo le debe a Pau (su parte de lo que pagó Pau)", fmt(s.debePablo)) + kv(dirText(s.r), fmt(Math.abs(s.r)), true)) +
@@ -1260,7 +1296,7 @@ var INFO = {
   "liq-danko": function(e){
     var dk = dankoCalc(e), cfp = sum(dk.items.filter(function(x){ return x.paga === "cf"; }), function(x){ return x.monto; });
     return { t: "Danko · " + dShort(dk.st) + " al " + dShort(e), h:
-      isec("Qué es", ip("Todos los gastos de Danko se reparten mitad y mitad. El período va del " + dShort(dk.st) + " al " + dShort(e) + ", que es la fecha de corte de la tarjeta de Pablo. Si el banco corta otro día, se cambia en Ajustes › Corte de la tarjeta. La transferencia se hace cuando les acomode, normalmente a fin de mes junto con lo demás; Pau puede adelantarla.")) +
+      isec("Qué es", ip("Todos los gastos de Danko se reparten mitad y mitad. El período va del " + dShort(dk.st) + " al " + dShort(e) + ", que es la fecha de corte de la tarjeta de Pablo. Si el banco corta otro día, se cambia en Ajustes › Corte de la tarjeta. La transferencia se hace cuando les acomode, y queda marcada como atrasada si cierra otro período sin que se haya hecho.")) +
       isec("Gastos del período", mlist(dk.items, "Sin gastos en este período.")) +
       isec("Cómo se calcula", kv("Pagó Pablo", fmt(dk.pPablo)) + kv("Pagó Pau", fmt(dk.pPau)) + (cfp ? kv("Pagado con la cuenta familiar", fmt(cfp)) : "") + kv("Total del período", fmt(dk.total)) + kv(dirText(dk.r), fmt(Math.abs(dk.r)), true)) +
       isec("Notas", ip("El seguro Cactus se suma solo en cada período, pagado por Pau. Lo pagado con la cuenta familiar ya es de los dos, así que suma al total pero no cambia lo que se deben.") + (dk.enCurso ? ip("El período sigue abierto: la cifra cambia hasta el corte.") : "")) };
@@ -1438,7 +1474,7 @@ function avRef(g, r, m){
   }
   var tot = [], pr = r;
   for (var i = 0; i < 3; i++) { pr = avPrev(g, pr); var c = avCum(g, pr); if (c[c.length - 1] > 0) tot.push(c[c.length - 1]); }
-  return tot.length ? { v: sum(tot) / tot.length, ramp: true, label: "promedio de los últimos " + tot.length } : null;
+  return tot.length > 1 ? { v: sum(tot) / tot.length, ramp: true, label: "promedio de los últimos " + tot.length } : null;
 }
 function avanceCard(o){
   var g = o.g || "hogar", m = o.m || mk(TODAY), r = avRange(g, m), n = avDays(r), pr = avPrev(g, r);
@@ -1462,10 +1498,10 @@ function avanceCard(o){
   var det;
   if (fin === 0) det = "Este período todavía no empieza.";
   else if (!vNow && !(cur[n])) det = "Todavía no hay gastos anotados en este período.";
-  else det = "Llevan <b>" + fmt(vNow) + "</b> " + (hoyIn ? "al " + dShort(TODAY) : "en el período") + (vPrev ? ", contra <b>" + fmt(vPrev) + "</b> en la misma fecha del período anterior" : "") + "." + (ref ? " " + (ref.ramp ? "La línea punteada es el " + ref.label + ": a esta altura marcaría " + fmt(ref.v * (fin / n)) + "." : "La línea punteada es la " + ref.label + ": " + fmt(ref.v) + (vNow > ref.v ? ", ya superada." : ", llevan el " + Math.round(vNow / ref.v * 100) + "%.")) : "");
+  else det = "Llevan <b>" + fmt(vNow) + "</b> " + (hoyIn ? "al " + dShort(TODAY) : "en el período") + (vPrev ? "; " + (g === "danko" ? "el período anterior" : "el mes anterior") + " iban en " + fmt(vPrev) : "") + "." + (ref && hoyIn ? " " + (g === "hogar" ? "Según el presupuesto, a esta altura serían " : "Lo normal a esta altura: ") + fmt(ref.v * (fin / n)) + "." : "");
   var h = '<section class="card avance" data-info="avance:' + g + '"><div class="card-h"><h2>' + (o.title || "Avance " + (g === "danko" ? "del período" : "de " + monthName(m))) + "</h2></div>";
   if (o.chips) h += '<div class="filters" role="group" aria-label="Grupo" style="margin-bottom:6px">' + Object.keys(AV_G).map(function(k){ return '<button type="button" class="chipb" aria-pressed="' + (g === k) + '" data-act="av-g" data-v="' + k + '">' + AV_G[k] + "</button>"; }).join("") + "</div>";
-  h += '<div class="chart">' + gsv + '<div class="detail">' + det + '</div></div><div class="legend"><span><i style="background:var(--accent)"></i>Este período</span><span><i style="background:var(--muted);opacity:.55"></i>El anterior</span><span><i class="dash"></i>' + (ref ? (ref.leg || (ref.ramp ? "Promedio" : "Referencia")) : "—") + "</span></div></section>";
+  h += '<div class="chart">' + gsv + '<div class="detail">' + det + '</div></div><div class="legend"><span><i style="background:var(--accent)"></i>Este período</span><span><i style="background:var(--muted);opacity:.55"></i>El anterior</span>' + (ref ? '<span><i class="dash"></i>' + (ref.leg || (ref.ramp ? "Promedio" : "Referencia")) + "</span>" : "") + "</div></section>";
   return h;
 }
 
@@ -1599,6 +1635,7 @@ function banners(){
   if (syncErr) return '<div class="banner warnb">' + icon("info") + "<div>" + esc(syncErr) + '</div><button type="button" class="btn small quiet" data-act="sync-now">Reintentar</button></div>';
   return "";
 }
+function ln(chk, t, meta){ return '<span class="ln">' + chk + '<span class="ln-x"><span class="ln-t">' + t + '</span><span class="q">' + meta + "</span></span></span>"; }
 /* Detalle de cada transferencia pendiente (se despliega dentro de su grupo) */
 function liqBody(k){
   var h = "", m, infoK;
@@ -1620,7 +1657,7 @@ function liqBody(k){
   } else if (k === "reemb") {
     infoK = "liq-reemb";
     var re = reembItems(), rm = reembMontos(re);
-    re.forEach(function(x){ var f = reembFrom(x); h += '<div class="line"><span>' + esc(movTitle(x)) + ' <span class="q">· pagó ' + NAME[x.paga] + " · " + dShort(x.fecha) + (f !== "cf" ? " · de " + NAME[f] : "") + "</span></span>" + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "reemb") + "</span></div>"; });
+    re.forEach(function(x){ var f = reembFrom(x); h += '<div class="line">' + ln("", esc(movTitle(x)), dShort(x.fecha) + " · pagó " + NAME[x.paga] + (f !== "cf" ? " · de " + NAME[f] : "")) + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "reemb") + "</span></div>"; });
     if (rm.cfAPablo) h += resultLine(rm.cfAPablo, "La cuenta familiar le devuelve a Pablo");
     if (rm.cfAPau) h += resultLine(rm.cfAPau, "La cuenta familiar le devuelve a Pau");
     if (rm.pauAPablo) h += resultLine(rm.pauAPablo, "Pau le devuelve a Pablo");
@@ -1629,13 +1666,13 @@ function liqBody(k){
   } else if (k.indexOf("carmen-") === 0) {
     m = k.slice(7); infoK = "liq-carmen:" + m;
     var c = carmenCalc(m);
-    c.all.forEach(function(x){ h += '<div class="line"><span>' + rowChk(x, "carmen") + (x.tipo === "visita" ? "Visita" : "Cotizaciones") + ' <span class="q">· ' + NAME[x.paga] + " · " + dShort(x.fecha) + "</span></span>" + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "carmen") + "</span></div>"; });
+    c.all.forEach(function(x){ h += '<div class="line">' + ln(rowChk(x, "carmen"), x.tipo === "visita" ? "Visita" : "Cotizaciones", dShort(x.fecha) + " · pagó " + NAME[x.paga]) + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "carmen") + "</span></div>"; });
     h += '<div class="line"><span>Total del mes</span><span>' + fmt(c.total) + "</span></div>" + resultLine(c.r) + selBar(c.items, "carmen", "carmen", m) + confirmBlock("carmen-" + m, "Registrar transferencia", "¿Ya hicieron la transferencia de Carmen de " + monthName(m) + "?", "liq-carmen", m);
   } else if (k.indexOf("semana-") === 0) {
     var w = k.slice(7), sm = semanaCalc(w); infoK = "liq-semana:" + w;
     sm.all.forEach(function(x){
       var o = x.paga === "cf" ? "cuenta familiar" : NAME[other(x.paga)] + " debe " + fmt(x.partes ? x.partes[other(x.paga)] : x.monto / 2);
-      h += '<div class="line"><span>' + rowChk(x, "semana") + esc(movTitle(x)) + ' <span class="q">· pagó ' + NAME[x.paga] + " · " + o + "</span></span>" + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "semana") + "</span></div>";
+      h += '<div class="line">' + ln(rowChk(x, "semana"), esc(movTitle(x)), "pagó " + NAME[x.paga] + " · " + o) + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "semana") + "</span></div>";
     });
     if (!sm.all.length) h += '<p class="sub">Nada anotado esta semana.</p>';
     else {
@@ -1648,16 +1685,33 @@ function liqBody(k){
     var oc2 = otrosCalc(); infoK = "liq-otros";
     oc2.items.forEach(function(x){
       var o = NAME[other(x.paga)] + " debe " + fmt(Math.abs(debe(x)));
-      h += '<div class="line"><span>' + rowChk(x, "otros") + esc(movTitle(x)) + ' <span class="q">· ' + dShort(x.fecha) + " · pagó " + NAME[x.paga] + " · " + o + "</span></span>" + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "otros") + "</span></div>";
+      h += '<div class="line">' + ln(rowChk(x, "otros"), esc(movTitle(x)), dShort(x.fecha) + " · pagó " + NAME[x.paga] + " · " + o) + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "otros") + "</span></div>";
     });
     h += resultLine(oc2.r) + selBar(oc2.items, "otros", "otros", TODAY) + confirmBlock("otros", "Registrar transferencia de todo", "¿Ya hicieron la transferencia de todo lo pendiente en Otros?", "liq-otros", "x");
   } else if (k.indexOf("danko-") === 0) {
     var e = k.slice(6), dk = dankoCalc(e); infoK = "liq-danko:" + e;
-    dk.items.forEach(function(x){ var co = correOf(x); h += '<div class="line"><span>' + rowChk(x, "danko") + esc(x.nota || "Danko") + ' <span class="q">· ' + NAME[x.paga] + " · " + dShort(x.fecha) + (co !== "ambos" ? " · solo de " + NAME[co] : "") + "</span></span>" + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "danko") + "</span></div>"; });
+    dk.items.forEach(function(x){ var co = correOf(x); h += '<div class="line">' + ln(rowChk(x, "danko"), esc(x.nota || "Danko"), dShort(x.fecha) + " · pagó " + NAME[x.paga] + (co !== "ambos" ? " · solo de " + NAME[co] : "")) + '<span class="it-r"><span>' + fmt(x.monto) + "</span>" + uno(x, "danko") + "</span></div>"; });
     h += '<div class="line"><span>Total pendiente del período</span><span>' + fmt(dk.total) + "</span></div>" + resultLine(dk.r) + selBar(dk.items, "danko", "danko", e);
     if (!dk.done) h += confirmBlock("danko-" + e, dk.enCurso ? "Registrar ahora" : "Registrar transferencia", "¿Ya hicieron la transferencia de Danko del " + dShort(dk.st) + " al " + dShort(e) + "?", "liq-danko", e);
   }
-  return h + '<button type="button" class="how" data-act="info" data-v="' + infoK + '">Cómo se calcula</button>';
+  return h + '<button type="button" class="how" data-act="info" data-v="' + infoK + '">Cómo se calcula</button>' + (envioTxt(k) ? '<button type="button" class="how" style="margin-left:18px" data-act="enviar" data-v="' + k + '">Enviar el detalle</button>' : "");
+}
+/* Texto para mandar por WhatsApp: solo gastos del hogar, nada de la planilla ni de la clave */
+function envioTxt(k){
+  if (k === "todo") {
+    var L = [], net = 0;
+    ["hogar", "danko", "finde", "otros"].forEach(function(g){ porCobrar(g).due.forEach(function(x){ var r = Math.round(x.r || 0); if (typeof x.r !== "number" || !r) return; net += r; L.push("• " + x.t + ": " + fmt(Math.abs(r)) + " (" + dirShort(r) + ")"); }); });
+    return L.length ? "Por transferir al " + dShort(TODAY) + ":\n" + L.join("\n") + (L.length > 1 && net ? "\nTodo junto, " + dirText(net) + ": " + fmt(Math.abs(net)) : "") : "";
+  }
+  var x = pendientes().filter(function(p){ return p.k === k; })[0]; if (!x || typeof x.r !== "number" || !Math.round(x.r) || k.indexOf("hogar-") === 0) return "";
+  var it = k === "otros" ? otrosCalc().items : k.indexOf("danko-") === 0 ? dankoCalc(k.slice(6)).items : k.indexOf("semana-") === 0 ? semanaCalc(k.slice(7)).items : k.indexOf("carmen-") === 0 ? carmenCalc(k.slice(7)).items : [];
+  var tit = k.indexOf("semana-") === 0 ? "Finde · semana del " + dShort(k.slice(7)) : x.t;
+  return tit + (x.abierto ? " (en curso, puede cambiar)" : "") + "\n" + dirText(Math.round(x.r)) + ": " + fmt(Math.abs(x.r)) + "\n" + it.slice().sort(byF).map(function(m){ var o = correOf(m), pp = parte(m, other(m.paga)); return "• " + dShort(m.fecha) + " " + movTitle(m) + ": " + fmt(m.monto) + ", pagó " + NAME[m.paga] + (o === m.paga ? " (sin devolución)" : "; " + NAME[other(m.paga)] + " debe " + fmt(pp)); }).join("\n");
+}
+function enviar(k){
+  var t = envioTxt(k); if (!t) return;
+  var copiar = function(){ try { navigator.clipboard.writeText(t).then(function(){ toast("Detalle copiado. Pégalo en WhatsApp."); }, function(){ toast("No se pudo copiar en este celular."); }); } catch (e) { toast("No se pudo copiar en este celular."); } };
+  if (navigator.share) navigator.share({ text: t }).catch(function(e){ if (!e || e.name !== "AbortError") copiar(); }); else copiar();
 }
 /* Monto de un solo gasto: en Hogar (devoluciones) o entre ustedes (Finde, Danko, Carmen) */
 function montosUno(x, ctx){
@@ -1683,21 +1737,23 @@ function selBar(items, ctx, tipo, clave){
   var pick = elig.filter(function(x){ return ui.pick[x.id]; }), net = sum(pick, debe), ids = elig.map(function(x){ return x.id; }).join(",");
   var todos = '<button type="button" class="pick-all" data-act="pick-all" data-v="' + ids + '" data-on="' + (pick.length < elig.length ? 1 : 0) + '">' + (pick.length < elig.length ? "Marcar los " + elig.length : "Desmarcar todos") + "</button>";
   if (!pick.length) return '<p class="note">¿Ya transfirieron solo una parte? Toquen esos gastos para marcarlos y registren solo esos; el resto queda pendiente.</p><div class="selbar" style="position:static;background:none;padding:0">' + todos + "</div>";
-  return '<div class="selbar"><button type="button" class="btn block" data-act="liq-sel" data-c="' + ctx + '" data-t="' + tipo + '" data-k="' + esc(clave) + '">Registrar ' + pick.length + (pick.length === 1 ? " marcado" : " marcados") + " · " + (Math.round(net) === 0 ? "quedan a mano" : dirShort(net) + " " + fmt(Math.abs(net))) + "</button>" + todos + "</div>";
+  return '<div class="selbar"><button type="button" class="btn block" data-act="liq-sel" data-ids="' + ids + '" data-c="' + ctx + '" data-t="' + tipo + '" data-k="' + esc(clave) + '">Registrar ' + pick.length + (pick.length === 1 ? " marcado" : " marcados") + " · " + (Math.round(net) === 0 ? "quedan a mano" : dirShort(net) + " " + fmt(Math.abs(net))) + "</button>" + todos + "</div>";
 }
 function liqItemRow(x, g, open){
-  return '<button type="button" class="liq-row" data-act="liq-open" data-v="' + x.k + '" aria-expanded="' + open + '"><div class="grow"><div class="t">' + esc(x.t) + '</div><div class="d">' + esc(x.d) + '</div></div><div class="amt num">' + (x.r == null ? (x.txt ? '<span style="font-size:14px">' + esc(x.txt) + "</span>" : '<span class="pill warn">Falta</span>') : fmt(Math.abs(x.r)) + "<small>" + dirShort(x.r) + "</small>") + '</div><span class="go">' + (open ? "Cerrar" : "Ver") + "</span></button>" +
+  return '<button type="button" class="liq-row" data-act="liq-open" data-v="' + x.k + '" aria-expanded="' + open + '"><div class="grow"><div class="t">' + esc(x.t) + '</div><div class="d">' + (x.old && x.k !== "otros" ? '<span class="pill crit" style="padding:1px 8px;font-size:12px">atrasado</span> ' : "") + esc(x.d) + '</div></div><div class="amt num">' + (x.r == null ? (x.txt ? '<span style="font-size:14px">' + esc(x.txt) + "</span>" : '<span class="pill warn">Falta</span>') : fmt(Math.abs(x.r)) + "<small>" + dirShort(x.r) + "</small>") + '</div><span class="go">' + (open ? "Cerrar" : "Ver") + "</span></button>" +
     (open ? '<div class="liq liq-x" id="liq-' + x.k + '">' + liqBody(x.k) + "</div>" : "");
 }
 function liqCard(g, items, title){
-  var open = ui.liqOpen[g];
-  if (open === undefined && items.length === 1) open = items[0].k;
-  var nums = items.filter(function(x){ return typeof x.r === "number"; }), net = sum(nums, function(x){ return x.r; });
+  var open = ui.liqOpen[g], due = items.filter(function(x){ return !x.abierto; }), cur = items.filter(function(x){ return x.abierto; });
+  if (open === undefined) open = due.length === 1 ? due[0].k : !due.length && cur.length === 1 && g !== "danko" ? cur[0].k : undefined;
   var listos = todoKeys(g).length;
-  var h = '<section class="card tight" id="sec-liq"><div class="card-h"><h2>' + (title || "Por transferir") + "</h2></div>";
-  if (nums.length > 1) h += '<div class="net"><span class="sub" style="margin:0">' + (net > 0 ? "En total, Pau le debe a Pablo" : net < 0 ? "En total, Pablo le debe a Pau" : "En total quedan a mano") + '</span><b class="num">' + fmt(Math.abs(net)) + "</b></div>";
-  items.forEach(function(x){ h += liqItemRow(x, g, open === x.k); });
-  if (listos > 1) h += ui.confirm === "todo-" + g ? '<div class="confirm"><p>¿Ya hicieron todas estas transferencias? Se registran las ' + listos + ' juntas.</p><div class="btns"><button type="button" class="btn" data-act="liq-todo" data-v="' + g + '">Sí, registrar todo</button><button type="button" class="btn quiet" data-act="cancel">Cancelar</button></div></div>' : '<div style="padding-top:12px"><button type="button" class="btn block" data-act="ask" data-v="todo-' + g + '">Registrar todo (' + listos + ")</button></div>";
+  var h = '<section class="card tight" id="sec-liq"><div class="card-h"><h2>' + (due.length ? title || "Por transferir" : "En curso") + "</h2></div>";
+  due.forEach(function(x){ h += liqItemRow(x, g, open === x.k); });
+  if (listos > 1) h += ui.confirm === "todo-" + g ? '<div class="confirm"><p>¿Ya hicieron todas estas transferencias? Se registran las ' + listos + " juntas." + (cur.length ? " Lo que está en curso queda pendiente." : "") + '</p><div class="btns"><button type="button" class="btn" data-act="liq-todo" data-v="' + g + '">Sí, registrar todo</button><button type="button" class="btn quiet" data-act="cancel">Cancelar</button></div></div>' : '<div style="padding-top:12px"><button type="button" class="btn block" data-act="ask" data-v="todo-' + g + '">Registrar todo (' + listos + ")</button></div>";
+  if (cur.length) {
+    h += due.length ? '<p class="grp" style="margin-top:14px">En curso, todavía no se transfiere</p>' : "";
+    cur.forEach(function(x){ h += liqItemRow(x, g, open === x.k); });
+  }
   return h + "</section>";
 }
 function movRow(x){
@@ -1720,7 +1776,7 @@ function recientes(g){
   var list = S.movs.filter(function(x){ return groupOf(x.cat) === g; }).sort(function(a, b){ return a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0; }).slice(0, 4);
   var h = '<p class="sec-l">Últimos movimientos</p>';
   if (!list.length) return h + '<div class="card"><p class="sub">Todavía no hay nada anotado en ' + GROUPS[g] + '.</p><div style="margin-top:12px"><button class="btn sec" data-act="add">Anotar gasto</button></div></div>';
-  return h + movDays(list.slice()) + '<button type="button" class="btn quiet block" data-act="mov-todo" data-v="' + g + '">Ver todo por mes, con filtros y transferencias</button>';
+  return h + movDays(list.slice()) + '<button type="button" class="btn quiet block" data-act="mov-todo" data-v="' + g + '">Ver todos los movimientos</button>';
 }
 function movSection(g){
   var f = ui.mf[g] || "todo", h = '<p class="sec-l">Movimientos</p>', list, label, liqs;
@@ -1761,13 +1817,19 @@ function mesQueda(m){
   return { spent: food + hog + otr, ap: ap.total, queda: ap.total - (Math.max(food, foodMonth(m)) + Math.max(hog, hogRef) + Math.max(otr, presSub("otro", m))) };
 }
 function pendTile(g){
-  var p = pendientes().filter(function(x){ return pendGroup(x.k) === g; });
-  var nums = p.filter(function(x){ return typeof x.r === "number"; }), net = sum(nums, function(x){ return x.r; });
+  var q = porCobrar(g), net = q.net, old = q.due.some(function(x){ return x.old; });
   var rm = g === "hogar" ? reembMontos(reembItems()) : {}, dev = (rm.cfAPablo || 0) + (rm.cfAPau || 0);
-  if (Math.round(net) !== 0) return tile("scroll", "sec-liq", "Por transferir", fmt(Math.abs(net)), dirShort(net) + (dev ? " · y devoluciones" : ""));
-  if (dev) return tile("scroll", "sec-liq", "Por transferir", fmt(dev), "devoluciones");
+  if (net !== 0) return tile("scroll", "sec-liq", "Por transferir", fmt(Math.abs(net)), (old ? "hay algo atrasado" : dirShort(net)) + (dev ? " · y devoluciones" : ""), old);
+  if (dev) return tile("scroll", "sec-liq", "Por transferir", fmt(dev), "la cuenta le devuelve a " + (rm.cfAPablo && rm.cfAPau ? "los dos" : rm.cfAPablo ? "Pablo" : "Pau"));
   return tile("scroll", "sec-liq", "Por transferir", "$0", "están al día");
 }
+/* Aviso de lo que quedó sin transferir de períodos anteriores al último que cerró */
+function heroAtraso(q){
+  if (!q.olds.length) return "";
+  var n = sum(q.olds, function(x){ return Math.round(x.r); }), x = q.olds[0];
+  return '<button type="button" class="over" data-act="go-liq" data-v="' + x.k + '">' + icon("info") + "<span>Además hay " + (q.olds.length === 1 ? "algo atrasado: " + esc(x.t.replace(/^Danko · /, "").replace(/^Semana/, "semana")) : q.olds.length + " períodos atrasados") + " · " + (n ? fmt(Math.abs(n)) + " " + dirShort(n) : "quedan a mano") + "</span></button>";
+}
+function curTxt(q){ var x = q.cur[0], r = x ? Math.round(x.r) : 0; return '<b class="num">' + fmt(Math.abs(r)) + "</b><small>" + (r ? dirShort(r) : "a mano por ahora") + "</small>"; }
 function heroAtajos(g, n){
   return atajos(g).filter(function(a){ return a.nota; }).slice(0, n).map(function(a){ var i = atajos(g).indexOf(a); return '<button type="button" class="hero-btn ghost" data-act="atajo-add" data-g="' + g + '" data-v="' + i + '">+ ' + esc(cap(a.label)) + "</button>"; }).join("");
 }
@@ -1808,21 +1870,23 @@ function viewHogar(){
 /* Danko: el período de la tarjeta en curso */
 function periodoTotal(e){ var dk = dankoCalc(e); return sum(movsIn(dk.st, e, "danko"), function(x){ return x.monto; }) + sum(dk.virts, function(x){ return x.monto; }); }
 function viewDanko(){
-  var ce = dankoEnd(TODAY), dk = dankoCalc(ce), days = Math.round((parse(ce) - parse(TODAY)) / 864e5);
-  var h = topBar("Danko", "Cierra el " + dShort(ce));
+  var ce = dankoEnd(TODAY), dk = dankoCalc(ce);
+  var h = topBar("Danko", ce === TODAY ? "Cierra hoy" : "Cierra el " + dShort(ce));
   h += '<div class="stack">' + banners();
   var prev = [], e = dankoEnd(addDays(dk.st, -1));
   for (var i = 0; i < 6 && dankoStart(e) >= "2026-02-20"; i++) { prev.push(periodoTotal(e)); e = dankoEnd(addDays(dankoStart(e), -1)); }
   var avg = prev.length ? sum(prev) / prev.length : 0, tot = periodoTotal(ce);
-  h += '<section class="hero g-danko" data-info="liq-danko:' + ce + '"><div class="hk"><h2>' + dShort(dk.st) + " – " + dShort(ce) + '</h2><span class="muted">' + (days === 0 ? "cierra hoy" : "cierra en " + days + (days === 1 ? " día" : " días")) + "</span></div>";
-  h += '<div><p class="big num" style="margin:0">' + fmt(Math.abs(dk.r)) + '</p><p class="hl">' + (!dk.items.length && dk.liq ? "Todo transferido" : dk.r > 0.5 ? "Pau le pasa a Pablo, si se cerrara hoy" : dk.r < -0.5 ? "Pablo le pasa a Pau, si se cerrara hoy" : "Por ahora quedan a mano") + "</p></div>";
-  h += '<div class="split"><div><span class="muted">Gastado</span><b class="num">' + fmt(tot) + '</b></div><div><span class="muted">Promedio por período</span><b class="num">' + (avg ? fmt(avg) : "—") + "</b></div></div>";
+  var q = porCobrar("danko"), x0 = q.main;
+  h += '<section class="hero g-danko" data-info="liq-danko:' + (x0 ? x0.k.slice(6) : ce) + '"><div class="hk"><h2>' + (x0 ? "Por transferir ahora" : "Último período") + '</h2><span class="muted">' + (x0 ? (x0.old ? "atrasado, " : "") + "cerró el " + dShort(x0.k.slice(6)) : "cerró el " + dShort(addDays(dk.st, -1))) + "</span></div>";
+  h += x0 ? '<div><p class="big num" style="margin:0">' + fmt(Math.abs(x0.r)) + '</p><p class="hl">' + dirText(Math.round(x0.r)) + " · " + dShort(dankoStart(x0.k.slice(6))) + " al " + dShort(x0.k.slice(6)) + "</p></div>" + heroAtraso(q)
+          : '<div><p class="big" style="margin:0">Al día</p><p class="hl">No queda nada por transferir de los períodos cerrados.</p></div>';
+  h += '<div class="split"><div><span class="muted">En curso, cierra el ' + dShort(ce) + "</span>" + curTxt(q) + '</div><div><span class="muted">Gastado desde el ' + dShort(dk.st) + '</span><b class="num">' + fmt(tot) + "</b><small>" + (avg ? "promedio por período " + fmt(avg) : "&nbsp;") + "</small></div></div>";
   h += '<div class="hb"><button type="button" class="hero-btn" data-act="add" data-cat="danko">+ Gasto</button>' + heroAtajos("danko", 1) + "</div></section>";
   h += repCard("danko");
-  var sp = seguroPendiente(ce);
-  if (sp) h += '<section class="card tight"><div class="card-h"><h2>Por anotar</h2></div><div class="row" style="border:0">' + dtBox(sp.fecha, TODAY > sp.fecha ? "late" : "") + '<div class="grow"><div class="t">Seguro Cactus · ' + fmt(sp.monto) + '</div><div class="d">Automático · lo paga ' + NAME[sp.paga] + '</div></div><button type="button" class="btn small sec" data-act="reg-seguro" data-v="' + ce + '">Registrar</button></div></section>';
   var p = pendientes().filter(function(x){ return x.danko; });
   h += p.length ? liqCard("danko", p) : alDia("El período cierra el " + dShort(ce) + ".");
+  var sp = seguroPendiente(ce);
+  if (sp && TODAY >= addDays(sp.fecha, -7)) h += '<section class="card tight"><div class="card-h"><h2>Por anotar</h2></div><div class="row" style="border:0">' + dtBox(sp.fecha, TODAY > sp.fecha ? "late" : "") + '<div class="grow"><div class="t">Seguro Cactus · ' + fmt(sp.monto) + '</div><div class="d">Automático · lo paga ' + NAME[sp.paga] + '</div></div><button type="button" class="btn small sec" data-act="reg-seguro" data-v="' + ce + '">Registrar</button></div></section>';
   if (!ui.mm.danko) ui.mm.danko = ce;
   h += avanceCard({ g: "danko", title: "Avance del período" });
   h += recientes("danko");
@@ -1832,12 +1896,20 @@ function viewDanko(){
 /* Finde: la semana en curso */
 function viewFinde(){
   var ws = weekStart(TODAY), sm = semanaCalc(ws), m = mk(TODAY);
-  var h = topBar("Finde", "Se transfiere el domingo, o antes si prefieren");
+  var h = topBar("Finde", "Cada domingo");
   h += '<div class="stack">' + banners();
   var tot = sum(sm.all, function(x){ return x.monto; }), mt = sum(S.movs.filter(function(x){ return x.cat === "comp" && mk(x.fecha) === m; }), function(x){ return x.monto; });
-  h += '<section class="hero g-finde" data-info="liq-semana:' + ws + '"><div class="hk"><h2>Esta semana</h2><span class="muted">' + dShort(ws) + " – " + dShort(sm.we) + "</span></div>";
-  h += '<div><p class="big num" style="margin:0">' + fmt(Math.abs(sm.r)) + '</p><p class="hl">' + (!sm.items.length && sm.hecho ? "Todo lo de la semana ya está transferido" : sm.r > 0.5 ? "Pau le debe a Pablo" : sm.r < -0.5 ? "Pablo le debe a Pau" : "Por ahora quedan a mano") + "</p>" + (sm.hecho && sm.items.length ? '<p class="hl">Ya transferido en la semana: ' + fmt(sm.hecho) + "</p>" : "") + "</div>";
-  h += '<div class="split"><div><span class="muted">Gastado esta semana</span><b class="num">' + fmt(tot) + '</b></div><div><span class="muted">En ' + monthName(m) + '</span><b class="num">' + fmt(mt) + "</b></div></div>";
+  var q = porCobrar("finde"), x0 = q.main;
+  if (x0) {
+    var w0 = x0.k.slice(7), wf = addDays(w0, 6);
+    h += '<section class="hero g-finde" data-info="liq-semana:' + w0 + '"><div class="hk"><h2>Por transferir ahora</h2><span class="muted">' + (wf === TODAY ? "cierra hoy" : (x0.old ? "atrasado, " : "") + "cerró el " + dShort(wf)) + "</span></div>";
+    h += '<div><p class="big num" style="margin:0">' + fmt(Math.abs(x0.r)) + '</p><p class="hl">' + dirText(Math.round(x0.r)) + " · semana del " + dShort(w0) + " al " + dShort(wf) + "</p></div>" + heroAtraso(q);
+    h += '<div class="split"><div><span class="muted">' + (w0 === ws ? "Gastado esta semana" : "Esta semana, hasta ahora") + "</span>" + (w0 === ws ? '<b class="num">' + fmt(tot) + "</b>" : curTxt(q)) + '</div><div><span class="muted">Gastado en ' + monthName(m) + '</span><b class="num">' + fmt(mt) + "</b></div></div>";
+  } else {
+    h += '<section class="hero g-finde" data-info="liq-semana:' + ws + '"><div class="hk"><h2>Esta semana</h2><span class="muted">' + dShort(ws) + " – " + dShort(sm.we) + "</span></div>";
+    h += '<div><p class="big num" style="margin:0">' + fmt(Math.abs(sm.r)) + '</p><p class="hl">' + (!sm.items.length && sm.hecho ? "Todo lo de la semana ya está transferido" : sm.r > 0.5 ? "Pau le debe a Pablo" : sm.r < -0.5 ? "Pablo le debe a Pau" : "Por ahora quedan a mano") + "</p>" + (sm.hecho && sm.items.length ? '<p class="hl">Ya transferido en la semana: ' + fmt(sm.hecho) + "</p>" : "") + "</div>";
+    h += '<div class="split"><div><span class="muted">Gastado esta semana</span><b class="num">' + fmt(tot) + '</b></div><div><span class="muted">En ' + monthName(m) + '</span><b class="num">' + fmt(mt) + "</b></div></div>";
+  }
   h += '<div class="hb"><button type="button" class="hero-btn" data-act="add" data-cat="comp" data-tipo="salida">+ Salida</button>' + heroAtajos("finde", 1) + "</div></section>";
   h += repCard("finde");
   var p = pendientes().filter(function(x){ return pendGroup(x.k) === "finde"; });
@@ -1850,11 +1922,13 @@ function viewFinde(){
 /* Otros: sin fecha fija */
 function viewOtros(){
   var m = mk(TODAY), oc = otrosCalc();
-  var h = topBar("Otros", "Cuando les acomode");
+  var h = topBar("Otros", "Sin fecha fija");
   h += '<div class="stack">' + banners();
   var mt = sum(S.movs.filter(function(x){ return x.cat === "otros" && mk(x.fecha) === m; }), function(x){ return x.monto; });
   h += '<section class="hero g-otros" data-info="liq-otros"><div class="hk"><h2>Pendiente entre ustedes</h2><span class="muted">sin fecha fija</span></div>';
   h += '<div><p class="big num" style="margin:0">' + fmt(Math.abs(oc.r)) + '</p><p class="hl">' + (oc.r > 0.5 ? "Pau le debe a Pablo" : oc.r < -0.5 ? "Pablo le debe a Pau" : "Están a mano") + "</p></div>";
+  var viejos = oc.items.filter(function(x){ return mk(x.fecha) < m; }), vr = Math.round(sum(viejos, debe));
+  if (viejos.length) h += '<button type="button" class="over soft" data-act="go-liq" data-v="otros">' + icon("info") + "<span>" + (viejos.length === 1 ? "Viene del " + dShort(viejos[0].fecha) + ": " + esc(movTitle(viejos[0])) : viejos.length + " gastos vienen de meses anteriores") + " · " + fmt(Math.abs(vr)) + " " + dirShort(vr) + "</span></button>";
   h += '<div class="split"><div><span class="muted">Gastos pendientes</span><b class="num">' + oc.items.length + '</b></div><div><span class="muted">Gastado en ' + monthName(m) + '</span><b class="num">' + fmt(mt) + "</b></div></div>";
   h += '<div class="hb"><button type="button" class="hero-btn" data-act="add" data-cat="otros" data-tipo="evento">+ Evento</button><button type="button" class="hero-btn ghost" data-act="add" data-cat="otros" data-tipo="casa">+ Para la casa</button></div></section>';
   h += repCard("otros");
@@ -2095,7 +2169,7 @@ function viewMovs(){
   if (day) h += "</div>";
   return h + "</div>";
 }
-var LIQ_N = { otros: "Otros", gasto: "Un gasto", hogar: "Hogar", reemb: "Devoluciones", carmen: "Carmen", danko: "Danko", semana: "Salidas y otros", ajuste: "Ajuste de saldo" };
+var LIQ_N = { otros: "Otros", gasto: "Un gasto", hogar: "Hogar", reemb: "Devoluciones", carmen: "Carmen", danko: "Danko", semana: "Finde", ajuste: "Ajuste de saldo" };
 function liqText(l){
   var m = l.montos || {}, p = [];
   if (m.pauAPablo) p.push("Pau a Pablo " + fmt(m.pauAPablo));
@@ -2291,7 +2365,8 @@ function corteCard(){
 /* Ajustes */
 function viewAjustes(){
   var h = topBar("Ajustes", "Apariencia, montos y respaldo"), me = S.me || "pablo";
-  h += '<div class="stack">' + apCard();
+  h += '<div class="stack"><div class="filters" role="group" aria-label="Ir a una sección">' + [["ap", "Apariencia"], ["con", "Planilla"], ["rec", "Recurrentes"], ["paga", "Quién paga"], ["aportes", "Aportes"], ["corte", "Corte de la tarjeta"], ["pres", "Presupuestos"], ["cf", "Saldo"], ["resp", "Respaldo"]].map(function(x){ return '<button type="button" class="chipb" data-act="scroll" data-v="' + x[0] + '">' + x[1] + "</button>"; }).join("") + "</div>";
+  h += '<div id="ap">' + apCard() + "</div>";
   h += '<section class="card" id="con"><h2>Planilla compartida</h2>';
   if (conn) {
     h += '<p class="sub">Este celular está conectado. Lo que anota cualquiera de los dos se guarda en la planilla de Google y aparece en ambos celulares.</p>';
@@ -2299,7 +2374,7 @@ function viewAjustes(){
     if (syncErr) h += '<p class="err" style="font-weight:400">' + esc(syncErr) + "</p>";
     h += '<div class="btns" style="margin-top:12px"><button type="button" class="btn sec" data-act="sync-now">Sincronizar ahora</button>' + (S.me !== "pau" ? '<button type="button" class="btn sec" data-act="link-pau">Copiar enlace para Pau</button>' : "") + "</div>";
     h += '<textarea id="link-box" class="input" style="margin-top:10px;min-height:80px;padding:10px;font-size:12px" readonly hidden></textarea>';
-    h += ui.confirm === "discon" ? '<div class="confirm actions"><p>¿Desconectar este celular de la planilla?</p><div class="btns"><button class="btn danger" data-act="discon">Desconectar</button><button class="btn quiet" data-act="cancel">Cancelar</button></div></div>' : '<div class="actions"><button type="button" class="btn quiet block" data-act="ask" data-v="discon">Desconectar este celular</button></div>';
+    h += ui.confirm === "discon" ? '<div class="confirm actions"><p>¿Desconectar este celular de la planilla?</p><div class="btns"><button class="btn danger" data-act="discon">Desconectar</button><button class="btn quiet" data-act="cancel">Cancelar</button></div></div>' : '<div class="actions" style="margin-top:10px"><button type="button" class="btn quiet block" data-act="ask" data-v="discon">Desconectar este celular</button></div>';
   } else {
     h += '<p class="sub">Peguen la dirección de la aplicación web de Google y la clave que mostró la planilla al configurarla. Pau no necesita hacer esto: le basta con abrir el enlace que le envía Pablo.</p>';
     h += '<div class="field" style="margin-top:12px"><label for="con-url">Dirección de la aplicación web</label><input id="con-url" class="input" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>';
@@ -2310,7 +2385,7 @@ function viewAjustes(){
   h += "</section>";
   h += S.meAsked ? '<section class="card"><h2>Este celular</h2><div class="kv" style="border:0"><span>Es de</span><b>' + NAME[S.me] + '</b></div><p class="sub">Quedó fijo la primera vez y no se puede cambiar. «Pagó» viene puesto con este nombre al anotar.</p></section>' : meCard();
   /* Recurrentes */
-  h += '<section class="card tight"><div class="card-h"><h2>Gastos recurrentes</h2></div><p class="sub">Toca uno para cambiar su monto y desde cuándo rige. El monto anterior queda guardado.</p>';
+  h += '<section class="card tight" id="rec"><div class="card-h"><h2>Gastos recurrentes</h2></div><p class="sub">Toca uno para cambiar su monto y desde cuándo rige. El monto anterior queda guardado.</p>';
   [["hogar", "Hogar"], ["danko", "Danko"], ["carmen", "Carmen"]].forEach(function(g){
     h += '<p class="grp">' + g[1] + "</p>";
     S.config.rec.filter(function(r){ return r.g === g[0]; }).forEach(function(r){
@@ -2327,13 +2402,13 @@ function viewAjustes(){
   });
   h += "</section>";
   /* Cuentas con boleta */
-  h += '<section class="card tight"><div class="card-h"><h2>Quién paga cada cuenta</h2></div><p class="sub">Lo que uno paga se descuenta de su aporte en la transferencia del hogar.</p>';
+  h += '<section class="card tight" id="paga"><div class="card-h"><h2>Quién paga cada cuenta</h2></div><p class="sub">Lo que uno paga se descuenta de su aporte en la transferencia del hogar.</p>';
   SUB_ORDER.slice(0, 6).forEach(function(sub){
     h += '<div class="kv"><span>' + SUBS[sub] + '</span><div class="seg" style="width:180px">' + ["pablo", "pau", "cf"].map(function(p){ return '<button type="button" aria-pressed="' + (S.config.payer[sub] === p) + '" data-act="payer" data-sub="' + sub + '" data-v="' + p + '" style="min-height:40px;font-size:13.5px">' + (p === "cf" ? "Cuenta" : NAME[p]) + "</button>"; }).join("") + "</div></div>";
   });
   h += "</section>";
   /* Aportes */
-  h += '<section class="card tight"><div class="card-h"><h2>Aportes a la cuenta familiar</h2></div>';
+  h += '<section class="card tight" id="aportes"><div class="card-h"><h2>Aportes a la cuenta familiar</h2></div>';
   S.config.aportes.slice().sort(function(a, b){ return a.desde < b.desde ? 1 : -1; }).forEach(function(a){ h += '<div class="kv"><span>Desde ' + monthName(mk(a.desde)) + " de " + a.desde.slice(0, 4) + '</span><span class="num">Pablo <b>' + fmt(a.pablo) + "</b> · Pau <b>" + fmt(a.pau) + "</b></span></div>"; });
   if (ui.edit === "aporte") h += '<div class="editor"><div class="two"><div class="field"><label for="ap-pablo">Pablo</label><input id="ap-pablo" class="input num" inputmode="numeric" data-money="1"></div><div class="field"><label for="ap-pau">Pau</label><input id="ap-pau" class="input num" inputmode="numeric" data-money="1"></div></div><div class="field"><label for="ap-desde">Rige desde</label><select id="ap-desde" class="input">' + [0, 1, 2, 3].map(function(k){ var mm = addMonths(mk(TODAY), k); return '<option value="' + mm + '"' + (k === 1 ? " selected" : "") + ">" + monthLabel(mm) + "</option>"; }).join("") + '</select></div><div class="btns"><button type="button" class="btn quiet" data-act="rec-close">Cancelar</button><button type="button" class="btn" data-act="ap-save">Guardar</button></div></div>';
   else h += '<div style="padding:8px 0 10px"><button type="button" class="btn sec block" data-act="rec-open" data-v="aporte">Cambiar aportes</button></div>';
@@ -2341,7 +2416,7 @@ function viewAjustes(){
   h += corteCard();
   /* Presupuestos */
   var pr = S.config.pres;
-  h += '<section class="card"><h2>Presupuestos</h2><p class="sub">La semana de alimentación va de lunes a domingo. Invierno: junio a septiembre.</p><div class="two" style="margin-top:12px">' +
+  h += '<section class="card" id="pres"><h2>Presupuestos</h2><p class="sub">La semana de alimentación va de lunes a domingo. Invierno: junio a septiembre.</p><div class="two" style="margin-top:12px">' +
     moneyField("pr-super", "Supermercado por semana", S.config.food.super) + moneyField("pr-feria", "Feria por semana", S.config.food.feria) +
     moneyField("pr-gg0", "Gastos comunes", pr.ggcc[0]) + moneyField("pr-gg1", "Gastos comunes, invierno", pr.ggcc[1]) +
     moneyField("pr-luz0", "Luz", pr.luz[0]) + moneyField("pr-luz1", "Luz, invierno", pr.luz[1]) +
@@ -2352,7 +2427,7 @@ function viewAjustes(){
   /* Datos */
   h += estadoDatos();
   h += '<section class="card"><h2>Planilla para análisis</h2><p class="sub">Excel con todos los movimientos, las transferencias, un resumen por mes y los ajustes. Súbanlo al proyecto «Inversiones» cuando quieran que Claude revise cómo van.</p><div style="margin-top:12px"><button type="button" class="btn sec block" data-act="exportar-xlsx">Descargar planilla para análisis</button></div></section>';
-  h += '<section class="card"><h2>Respaldo</h2><p class="sub">' + (conn ? "La planilla de Google guarda todo y su historial de versiones. Además, el día 1 de cada mes se guarda una copia en Drive." : "Mientras no se conecte, todo queda solo en este navegador.") + '</p><div class="btns" style="margin-top:12px"><button type="button" class="btn sec" data-act="copy">Copiar respaldo</button></div>';
+  h += '<section class="card" id="resp"><h2>Respaldo</h2><p class="sub">' + (conn ? "La planilla de Google guarda todo y su historial de versiones. Además, el día 1 de cada mes se guarda una copia en Drive." : "Mientras no se conecte, todo queda solo en este navegador.") + '</p><div class="btns" style="margin-top:12px"><button type="button" class="btn sec" data-act="copy">Copiar respaldo</button></div>';
   if (!conn) h += ui.confirm === "reset" ? '<div class="confirm actions"><p>¿Volver a los datos iniciales? Se borra lo anotado en este celular.</p><div class="btns"><button class="btn danger" data-act="reset">Restablecer</button><button class="btn quiet" data-act="cancel">Cancelar</button></div></div>' : '<div class="actions"><button type="button" class="btn quiet block" data-act="ask" data-v="reset">Restablecer datos iniciales</button></div>';
   h += '<textarea id="backup" class="input" style="margin-top:12px;min-height:90px;padding:10px;font-size:12px" readonly hidden></textarea></section>';
   return h + "</div>";
@@ -2371,7 +2446,7 @@ function defaultPaga(cat, sub){
   return me;
 }
 function openSheet(o){
-  o = o || {};
+  o = o || {}; refrescarHoy();
   if (o.id) {
     var x = byId(o.id); if (!x) return;
     F = { mode: "edit", id: x.id, monto: x.monto, cat: x.cat, sub: x.sub || null, tipo: x.tipo || null, paga: x.paga, corre: correOf(x), reparto: x.partes && correOf(x) === "ambos" && x.partes.pablo !== x.partes.pau ? "montos" : "mitad", pPablo: x.partes ? x.partes.pablo : 0, fecha: x.fecha, nota: x.nota || "", ej: x.ej, liq: !!x.liqId };
@@ -2536,6 +2611,7 @@ function saveSheet(){
   save(); closeSheet(); render();
   if (otra) { openSheet({ cat: grp0 === "hogar" ? "super" : GFIRST[grp0] === "salida" ? "comp" : grp0 === "otros" ? "otros" : "danko" }); }
   var msg = yaTrf ? "Queda marcado como ya transferido." : feedback(x);
+  if (prev && prev.liqId && x.liqId && !yaTrf && x.cat !== "hogar") { var dif = Math.round(debe(x)) - Math.round(debe(prev)); msg = dif ? "Ya estaba transferido: queda una diferencia de " + fmt(Math.abs(dif)) + ", " + dirShort(dif) + ". Si la van a cobrar, anótenla aparte." : "Ya estaba transferido; lo que se deben no cambia."; }
   if (F === null && prev) toast("Cambios guardados. " + msg, function(){ var y = byId(prev.id); Object.keys(y).forEach(function(k){ delete y[k]; }); Object.keys(prev).forEach(function(k){ y[k] = prev[k]; }); save(); render(); });
   else toast("Guardado. " + msg, function(){ S.movs = S.movs.filter(function(y){ return y.id !== x.id; }); save(); render(); });
 }
@@ -2668,14 +2744,14 @@ function liqDo(k, silent){
   var v;
   if (k.indexOf("hogar-") === 0) { v = k.slice(6); var hc = hogarCalc(v); if (!hc.listo || hc.liq) return null; return addLiq("hogar", v, hc.items.map(function(x){ return x.id; }), hc.r, silent); }
   if (k === "reemb") { var re = reembItems(); if (!re.length) return null; return addLiq("reemb", TODAY, re.map(function(x){ return x.id; }), reembMontos(re), silent); }
-  if (k.indexOf("semana-") === 0) { v = k.slice(7); var sm = semanaCalc(v); if (!sm.items.length) return null; return addLiq("semana", v, sm.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, sm.r), pabloAPau: Math.max(0, -sm.r) }, silent); }
-  if (k.indexOf("danko-") === 0) { v = k.slice(6); var dk = dankoCalc(v); if (dk.done) return null; return addLiq("danko", v, dk.items.filter(function(x){ return !x.virtual; }).map(function(x){ return x.id; }), { pauAPablo: Math.max(0, dk.r), pabloAPau: Math.max(0, -dk.r) }, silent); }
-  if (k.indexOf("carmen-") === 0) { v = k.slice(7); var c = carmenCalc(v); if (!c.items.length) return null; return addLiq("carmen", v, c.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, c.r), pabloAPau: Math.max(0, -c.r) }, silent); }
+  if (k.indexOf("semana-") === 0) { v = k.slice(7); var sm = semanaCalc(v); if (!sm.items.length) return null; return addLiq("semana", v, sm.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(sm.r)), pabloAPau: Math.max(0, -Math.round(sm.r)) }, silent); }
+  if (k.indexOf("danko-") === 0) { v = k.slice(6); var dk = dankoCalc(v); if (dk.done) return null; return addLiq("danko", v, dk.items.filter(function(x){ return !x.virtual; }).map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(dk.r)), pabloAPau: Math.max(0, -Math.round(dk.r)) }, silent); }
+  if (k.indexOf("carmen-") === 0) { v = k.slice(7); var c = carmenCalc(v); if (!c.items.length) return null; return addLiq("carmen", v, c.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(c.r)), pabloAPau: Math.max(0, -Math.round(c.r)) }, silent); }
   if (k === "otros") { var oc = otrosCalc(); if (!oc.items.length) return null; return addLiq("otros", TODAY, oc.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(oc.r)), pabloAPau: Math.max(0, -Math.round(oc.r)) }, silent); }
   return null;
 }
 function todoKeys(g){
-  return pendientes().filter(function(x){ return pendGroup(x.k) === g && !x.cur && (x.r != null || x.txt); }).map(function(x){ return x.k; });
+  return pendientes().filter(function(x){ return pendGroup(x.k) === g && !x.abierto && (x.r != null || x.txt); }).map(function(x){ return x.k; });
 }
 function liqTodo(g){
   var ls = [];
@@ -2695,14 +2771,10 @@ var VIEWS = ["hogar", "danko", "finde", "otros", "estadisticas", "ajustes"];
 var ALIAS = { inicio: "hogar", movimientos: "hogar", liquidar: "hogar", numeros: "estadisticas" };
 function route(){ var h = (location.hash || "").replace("#", ""); h = ALIAS[h] || h; ui.view = VIEWS.indexOf(h) >= 0 ? h : "hogar"; if (document.getElementById("sheet-root")) closeSheet(); ui.confirm = null; ui.edit = null; render(); window.scrollTo(0, 0); }
 function navCount(){
-  var pc = { hogar: 0, danko: 0, finde: 0, otros: 0 }, cur = mk(TODAY), late = +TODAY.slice(8, 10) >= 25, domingo = parse(TODAY).getDay() === 0;
+  var pc = { hogar: 0, danko: 0, finde: 0, otros: 0 }, late = +TODAY.slice(8, 10) >= 25;
   pendientes().forEach(function(x){
-    if (x.cur) return;
-    if (x.danko && TODAY < x.k.slice(6, 14) + "25") return;
-    if (x.k === "otros" && !late) return;
-    if (x.k.indexOf("carmen-") === 0 && x.k.slice(7) === cur && !late) return;
-    if (x.k.indexOf("semana-") === 0 && addDays(x.k.slice(7), 6) > TODAY) return;
-    if (x.k.indexOf("semana-") === 0 && addDays(x.k.slice(7), 6) === TODAY && !domingo) return;
+    if (x.abierto) return;
+    if (x.k === "otros" && !late && !x.old) return;
     if (x.k.indexOf("hogar-") === 0 && x.r == null && +TODAY.slice(8, 10) <= 5) return;
     if (x.r != null && Math.abs(x.r) > 0 || x.txt || x.r == null) pc[pendGroup(x.k)]++;
   });
@@ -2808,6 +2880,7 @@ document.addEventListener("click", function(e){
     case "go-liq": e.preventDefault(); var gv = pendGroup(v); ui.liqOpen[gv] = v; if (ui.view !== gv) location.hash = gv; else render(); setTimeout(function(){ var c = document.getElementById("liq-" + v); if (c) c.scrollIntoView({ block: "center" }); }, 150); break;
     case "liq-open": var lg = pendGroup(v); ui.liqOpen[lg] = ui.liqOpen[lg] === v ? "" : v; ui.confirm = null; render(); setTimeout(function(){ var c = document.getElementById("liq-" + v); if (c && ui.liqOpen[lg]) c.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, 30); break;
     case "info": openInfo(v); break;
+    case "enviar": enviar(v); break;
     case "liq-todo": liqTodo(v); break;
     case "mov-todo": ui.allMovs = ui.allMovs || {}; ui.allMovs[v] = !ui.allMovs[v]; render(); break;
     case "ver-pagadas": ui.verPagadas = !ui.verPagadas; render(); break;
@@ -2821,10 +2894,10 @@ document.addEventListener("click", function(e){
     case "exportar-xlsx": exportarXlsx(); break;
     case "liq-otros": var oc3 = otrosCalc(); addLiq("otros", TODAY, oc3.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(oc3.r)), pabloAPau: Math.max(0, -Math.round(oc3.r)) }); break;
     case "liq-sel":
-      var sc2 = el.getAttribute("data-c"), st2 = el.getAttribute("data-t"), sk2 = el.getAttribute("data-k"), ids2 = Object.keys(ui.pick).filter(function(id){ var x = byId(id); return x && !x.liqId && ui.pick[id]; });
+      var sc2 = el.getAttribute("data-c"), st2 = el.getAttribute("data-t"), sk2 = el.getAttribute("data-k"), ids2 = (el.getAttribute("data-ids") || "").split(",").filter(function(id){ var x = byId(id); return x && !x.liqId && ui.pick[id]; });
       if (!ids2.length) break;
       var net2 = sum(ids2, function(id){ return debe(byId(id)); });
-      ui.pick = {};
+      ids2.forEach(function(id){ delete ui.pick[id]; });
       addLiq(st2, sk2, ids2, { pauAPablo: Math.max(0, Math.round(net2)), pabloAPau: Math.max(0, -Math.round(net2)) });
       break;
     case "av-g": ui.avG = v; render(); break;
@@ -2855,8 +2928,8 @@ document.addEventListener("click", function(e){
     case "liq-hogar": var hc = hogarCalc(v); addLiq("hogar", v, hc.items.map(function(x){ return x.id; }), hc.r); break;
     case "liq-reemb": var re = reembItems(); addLiq("reemb", TODAY, re.map(function(x){ return x.id; }), reembMontos(re)); break;
     case "liq-semana": var s = semanaCalc(v); addLiq("semana", v, s.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, s.r), pabloAPau: Math.max(0, -s.r) }); break;
-    case "liq-danko": var dk = dankoCalc(v); addLiq("danko", v, dk.items.filter(function(x){ return !x.virtual; }).map(function(x){ return x.id; }), { pauAPablo: Math.max(0, dk.r), pabloAPau: Math.max(0, -dk.r) }); break;
-    case "liq-carmen": var c = carmenCalc(v); addLiq("carmen", v, c.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, c.r), pabloAPau: Math.max(0, -c.r) }); break;
+    case "liq-danko": var dk = dankoCalc(v); addLiq("danko", v, dk.items.filter(function(x){ return !x.virtual; }).map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(dk.r)), pabloAPau: Math.max(0, -Math.round(dk.r)) }); break;
+    case "liq-carmen": var c = carmenCalc(v); addLiq("carmen", v, c.items.map(function(x){ return x.id; }), { pauAPablo: Math.max(0, Math.round(c.r)), pabloAPau: Math.max(0, -Math.round(c.r)) }); break;
     case "undo-liq": undoLiq(v); toast("Transferencia deshecha: los gastos volvieron a quedar pendientes."); break;
     case "rec-open": ui.edit = ui.edit === v ? null : v; render(); break;
     case "rec-close": ui.edit = null; render(); break;
@@ -2929,8 +3002,8 @@ window.addEventListener("hashchange", route);
 route();
 if (ui.pendingToast) { toast(ui.pendingToast); ui.pendingToast = null; }
 if (conn) pull();
-setInterval(function(){ if (!document.hidden) pull(); }, 60000);
-document.addEventListener("visibilitychange", function(){ if (document.hidden) { persist(); flush(); } else pull(); });
+setInterval(function(){ if (!document.hidden) { refrescarHoy(); pull(); } }, 60000);
+document.addEventListener("visibilitychange", function(){ if (document.hidden) { persist(); flush(); } else { refrescarHoy(); pull(); } });
 window.addEventListener("pagehide", function(){ persist(); flush(); });
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 window.addEventListener("online", function(){ syncErr = ""; pull(); });
