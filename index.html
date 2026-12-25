@@ -481,6 +481,7 @@ tbody th{font-weight:700}
 .ln-t{overflow-wrap:anywhere;white-space:normal!important}
 .ln-x .q{font-size:13.5px;line-height:1.3;white-space:normal!important}
 #ap,#con,#rec,#paga,#aportes,#corte,#pres,#cf,#resp,#sec-liq{scroll-margin-top:12px}
+.preg{border:2px solid var(--accent)} .preg-q{margin:0;font-size:18px;line-height:1.3} .preg .btn{flex:1}
 .hero-note{margin:10px 0 0;font-size:13.5px;color:var(--hero-fg2)}
 </style>
 </head>
@@ -633,7 +634,7 @@ function apCard(){
     '<p class="ap-l">Tamaño de letra</p>' + seg("letra", [["s", "Chica", "font-size:13px"], ["m", "Normal"], ["l", "Grande", "font-size:17px"], ["xl", "Muy grande", "font-size:18px"]]) +
     '<p class="ap-l">Tipografía</p>' + seg("fuente", [["atkinson", "Legible", "font-family:'Atkinson Hyperlegible'"], ["onest", "Onest", "font-family:Onest"], ["sistema", "Del celular", "font-family:system-ui,sans-serif"]]) +
     '<div class="ap-prev"><b class="num">$1.234.567</b><span>Supermercado · pagó Cuenta familiar · 18 dic</span></div>' +
-    '<p class="note" style="margin:8px 0 0">«Legible» es Atkinson Hyperlegible, hecha para distinguir bien números y letras parecidas. «Onest» es la misma de Patrimonio.</p></section>';
+    '<p class="note" style="margin:8px 0 0">«Legible» es Atkinson Hyperlegible, hecha para distinguir bien números y letras parecidas. «Onest» es más redondeada.</p></section>';
 }
 
 /* ---------- Gastos anotados dos veces ---------- */
@@ -1833,6 +1834,31 @@ function curTxt(q){ var x = q.cur[0], r = x ? Math.round(x.r) : 0; return '<b cl
 function heroAtajos(g, n){
   return atajos(g).filter(function(a){ return a.nota; }).slice(0, n).map(function(a){ var i = atajos(g).indexOf(a); return '<button type="button" class="hero-btn ghost" data-act="atajo-add" data-g="' + g + '" data-v="' + i + '">+ ' + esc(cap(a.label)) + "</button>"; }).join("");
 }
+/* La app pregunta por lo que ya cerró, para que registrar no dependa de acordarse. A quien debe le pregunta si ya transfirió; a quien le deben, si ya le llegó. */
+function posGet(){ try { return JSON.parse(lsGet("hogar-pos") || "{}") || {}; } catch (e) { return {}; } }
+function preguntas(){
+  var po = posGet(), dia = +TODAY.slice(8, 10), out = [], me = S.me === "pau" ? "pau" : "pablo";
+  pendientes().forEach(function(x){
+    if (x.abierto || (po[x.k] && po[x.k] > TODAY)) return;
+    var r = Math.round(x.r || 0), t = "", m = fmt(Math.abs(r));
+    if (x.k === "reemb") {
+      var re = reembItems(), rm = reembMontos(re); if (!re.some(function(y){ return y.fecha <= addDays(TODAY, -5); })) return;
+      t = "¿Ya hicieron las devoluciones? <b>" + esc(reembTxt(rm)) + "</b>";
+      out.push({ k: x.k, q: t, d: "De la cuenta familiar a quien pagó con su plata" }); return;
+    }
+    if (!r) return;
+    if (x.k.indexOf("hogar-") === 0) { if (dia < 2 || !hogarCalc(x.k.slice(6)).have.ggcc) return; out.push({ k: x.k, q: "¿Ya hicieron las dos transferencias del hogar de " + monthName(x.k.slice(6)) + "?", d: dirText(r) + " " + m + " y el depósito a la cuenta familiar" }); return; }
+    if (x.k === "otros" && !x.old && dia < 25) return;
+    var debe0 = r > 0 ? "pau" : "pablo", cobra = other(debe0);
+    t = me === debe0 ? "¿Ya le transferiste <b>" + m + "</b> a " + NAME[cobra] + "?" : "¿" + NAME[debe0] + " ya te transfirió <b>" + m + "</b>?";
+    out.push({ k: x.k, q: t, d: (x.k.indexOf("semana-") === 0 ? "Finde · semana del " + dShort(x.k.slice(7)) : esc(x.t)) });
+  });
+  return out;
+}
+function preguntaCard(){
+  if (!S.meAsked) return ""; var P = preguntas(); if (!P.length) return ""; var x = P[0];
+  return '<section class="card preg"><p class="preg-q">' + x.q + '</p><p class="sub">' + x.d + (P.length > 1 ? " · y " + (P.length - 1) + " más por confirmar" : "") + '</p><div class="btns" style="margin-top:10px"><button type="button" class="btn" data-act="cf-si" data-v="' + x.k + '">Sí, ya está</button><button type="button" class="btn quiet" data-act="cf-no" data-v="' + x.k + '">Todavía no</button></div></section>';
+}
 function alDia(texto){
   return '<section class="card" id="sec-liq"><div class="row" style="border:0"><span style="color:var(--ok)">' + icon("check") + '</span><div class="grow"><div class="t">Nada por transferir</div><div class="d">' + texto + "</div></div></div></section>";
 }
@@ -1843,7 +1869,7 @@ function viewHogar(){
   var h = topBar("Hogar", cap(dDay(TODAY)));
   h += '<div class="stack">';
   if (!S.meAsked) h += meCard();
-  h += banners();
+  h += banners() + preguntaCard();
   var pct = Math.min(100, f.pres ? f.total / f.pres * 100 : 0);
   h += '<section class="hero" data-info="food"><div class="hk"><h2>Alimentación de la semana</h2><span class="muted">' + dShort(ws) + " – " + dShort(f.we) + "</span></div>";
   h += left >= 0 ? '<div><p class="big num" style="margin:0">' + fmt(left) + '</p><p class="hl">quedan de ' + fmt(f.pres) + " · <b>" + fmt(left / dLeft) + " por día</b></p></div>"
@@ -2882,6 +2908,8 @@ document.addEventListener("click", function(e){
     case "info": openInfo(v); break;
     case "enviar": enviar(v); break;
     case "liq-todo": liqTodo(v); break;
+    case "cf-si": var lc = liqDo(v, true); if (!lc) { render(); break; } ui.confirm = null; save(); render(); toast(LIQ_N[lc.tipo] + ": registrado. " + liqText(lc) + ".", function(){ undoLiq(lc.id); }); break;
+    case "cf-no": var po1 = posGet(); po1[v] = addDays(TODAY, 3); lsSet("hogar-pos", JSON.stringify(po1)); render(); toast("Se lo pregunto de nuevo en 3 días."); break;
     case "mov-todo": ui.allMovs = ui.allMovs || {}; ui.allMovs[v] = !ui.allMovs[v]; render(); break;
     case "ver-pagadas": ui.verPagadas = !ui.verPagadas; render(); break;
     case "ver-estado": ui.verEstado = !ui.verEstado; render(); break;
